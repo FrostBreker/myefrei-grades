@@ -1,10 +1,14 @@
 import {ObjectId} from "mongodb";
 import clientPromise from "@lib/mongodb";
 import {DEFAULT_MOBILITY_DESTINATIONS} from "@lib/mobility/defaultDestinations";
+import {DEFAULT_MOBILITY_MAJORS} from "@lib/mobility/defaultMajors";
 import {
     AutoDetectedAverages,
+    MajorBreakdownItem,
     MobilityDestination,
     MobilityDestinationDB,
+    MobilityMajor,
+    MobilityMajorDB,
     MobilityOverviewResponse,
     MobilityProfile,
     MobilityProfileDB,
@@ -19,7 +23,22 @@ import {
 } from "@lib/mobility/simulator";
 
 const DESTINATIONS_COLLECTION = "mobilityDestinations";
+const MAJORS_COLLECTION = "mobilityMajors";
 const PROFILES_COLLECTION = "mobilityProfiles";
+
+function serializeMajor(doc: MobilityMajorDB): MobilityMajor {
+    return {
+        _id: doc._id?.toString(),
+        slug: doc.slug,
+        name: doc.name,
+        shortName: doc.shortName,
+        track: doc.track,
+        startLevel: doc.startLevel,
+        description: doc.description,
+        isOpen: doc.isOpen,
+        updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
+    };
+}
 
 function serializeDestination(doc: MobilityDestinationDB): MobilityDestination {
     return {
@@ -53,6 +72,7 @@ function defaultMobilityProfile(userId: string, isP2: boolean): MobilityProfile 
     return {
         userId,
         orientation: "UNDECIDED",
+        majorSlug: null,
         entryTrack: "P1",
         isP2Pool: isP2,
         customAverages: {
@@ -75,6 +95,7 @@ function serializeProfile(doc: MobilityProfileDB, isP2Fallback: boolean): Mobili
     return {
         userId: doc.userId.toString(),
         orientation: doc.orientation ?? "UNDECIDED",
+        majorSlug: doc.majorSlug ?? null,
         entryTrack: doc.entryTrack ?? "P1",
         isP2Pool: typeof doc.isP2Pool === "boolean" ? doc.isP2Pool : isP2Fallback,
         customAverages: {
@@ -162,6 +183,71 @@ export async function resetDefaultDestinations(): Promise<MobilityDestination[]>
     }
 
     return getMobilityDestinations();
+}
+
+export async function getMobilityMajors(): Promise<MobilityMajor[]> {
+    const client = await clientPromise;
+    const db = client.db();
+    const col = db.collection<MobilityMajorDB>(MAJORS_COLLECTION);
+
+    const count = await col.countDocuments();
+    if (count === 0) {
+        const now = new Date();
+        await col.insertMany(
+            DEFAULT_MOBILITY_MAJORS.map((m) => ({
+                ...m,
+                updatedAt: now,
+            }))
+        );
+    }
+
+    const docs = await col.find({}).sort({track: 1, name: 1}).toArray();
+    return docs.map(serializeMajor);
+}
+
+export async function upsertMobilityMajor(
+    major: Omit<MobilityMajor, "_id" | "updatedAt">
+): Promise<MobilityMajor> {
+    const client = await clientPromise;
+    const db = client.db();
+    const col = db.collection<MobilityMajorDB>(MAJORS_COLLECTION);
+
+    const now = new Date();
+    await col.updateOne(
+        {slug: major.slug},
+        {$set: {...major, updatedAt: now}},
+        {upsert: true}
+    );
+
+    const updated = await col.findOne({slug: major.slug});
+    if (!updated) {
+        throw new Error("Impossible de récupérer la majeure mise à jour");
+    }
+    return serializeMajor(updated);
+}
+
+export async function deleteMobilityMajor(slug: string): Promise<boolean> {
+    const client = await clientPromise;
+    const db = client.db();
+    const res = await db.collection<MobilityMajorDB>(MAJORS_COLLECTION).deleteOne({slug});
+    return res.deletedCount > 0;
+}
+
+export async function resetDefaultMajors(): Promise<MobilityMajor[]> {
+    const client = await clientPromise;
+    const db = client.db();
+    const col = db.collection<MobilityMajorDB>(MAJORS_COLLECTION);
+    const now = new Date();
+
+    for (const major of DEFAULT_MOBILITY_MAJORS) {
+        await col.updateOne(
+            {slug: major.slug},
+            {$set: {...major, updatedAt: now}},
+            {upsert: true}
+        );
+    }
+
+    return getMobilityMajors();
 }
 
 export async function detectUserAveragesBatch(
@@ -269,6 +355,7 @@ export async function saveMobilityProfile(
     const updatedDoc: Omit<MobilityProfileDB, "_id"> = {
         userId: userObjectId,
         orientation: payload.orientation ?? base.orientation,
+        majorSlug: payload.majorSlug !== undefined ? (payload.majorSlug || null) : base.majorSlug,
         entryTrack: payload.entryTrack ?? base.entryTrack,
         isP2Pool: auto.isP2,
         customAverages: {
@@ -313,8 +400,9 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
     const client = await clientPromise;
     const db = client.db();
 
-    const [destinations, allProfileDocs] = await Promise.all([
+    const [destinations, majors, allProfileDocs] = await Promise.all([
         getMobilityDestinations(),
+        getMobilityMajors(),
         db.collection<MobilityProfileDB>(PROFILES_COLLECTION).find({}).toArray(),
     ]);
 
@@ -337,6 +425,7 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
     };
 
     const liveCandidates: LiveCohortCandidate[] = [];
+    const majorCounts = new Map<string, number>();
 
     for (const doc of allProfileDocs) {
         const uid = doc.userId.toString();
@@ -350,6 +439,10 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
             orientationBreakdown.apprentissage += 1;
         } else {
             orientationBreakdown.undecided += 1;
+        }
+
+        if (prof.majorSlug) {
+            majorCounts.set(prof.majorSlug, (majorCounts.get(prof.majorSlug) ?? 0) + 1);
         }
 
         // Only P2 CLASSIQUE students with at least 1 wish and a computable score enter the live S5 pool
@@ -376,12 +469,22 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
     const liveSim = runLiveCohortSimulation(destinations, liveCandidates, userId);
     const evaluation = evaluateUserMobility(userProfile, userAuto, destinations, liveSim);
 
+    const majorBreakdown: MajorBreakdownItem[] = majors.map((m) => ({
+        slug: m.slug,
+        name: m.name,
+        shortName: m.shortName,
+        track: m.track,
+        count: majorCounts.get(m.slug) ?? 0,
+    }));
+
     return {
         profile: userProfile,
         autoAverages: userAuto,
         destinations,
+        majors,
         evaluation,
         liveStats: liveSim.liveStats,
         orientationBreakdown,
+        majorBreakdown,
     };
 }

@@ -1,6 +1,7 @@
 import {ObjectId} from "mongodb";
 
 export type MobilityOrientation = "CLASSIQUE" | "APPRENTISSAGE" | "UNDECIDED";
+export type MobilityMajorTrack = "APPRENTISSAGE" | "CLASSIQUE";
 export type MobilityEntryTrack = "P1" | "P1D" | "P2_NEW";
 export type MobilityRegion = "Amérique du Nord" | "Europe" | "Asie" | "Afrique";
 export type MobilitySelectivity = "tres_haute" | "haute" | "moyenne" | "accessible";
@@ -38,9 +39,35 @@ export interface MobilityDestinationDB extends Omit<MobilityDestination, "_id" |
     updatedAt: Date;
 }
 
+export interface MobilityMajor {
+    _id?: string;
+    slug: string;
+    name: string;
+    shortName: string;
+    track: MobilityMajorTrack;
+    startLevel: "I1" | "I2";
+    description: string;
+    isOpen: boolean;
+    updatedAt?: string;
+}
+
+export interface MobilityMajorDB extends Omit<MobilityMajor, "_id" | "updatedAt"> {
+    _id?: ObjectId;
+    updatedAt: Date;
+}
+
+export interface MajorBreakdownItem {
+    slug: string;
+    name: string;
+    shortName: string;
+    track: MobilityMajorTrack;
+    count: number;
+}
+
 export interface MobilityProfile {
     userId: string;
     orientation: MobilityOrientation;
+    majorSlug: string | null;
     entryTrack: MobilityEntryTrack;
     isP2Pool: boolean;
     customAverages: {
@@ -132,7 +159,9 @@ export interface MobilityOverviewResponse {
     profile: MobilityProfile;
     autoAverages: AutoDetectedAverages;
     destinations: MobilityDestination[];
+    majors: MobilityMajor[];
     evaluation: MobilityUserEvaluation;
     liveStats: Record<string, DestinationLiveStats>;
     orientationBreakdown: OrientationBreakdown;
+    majorBreakdown: MajorBreakdownItem[];
 }

@@ -176,7 +176,23 @@ export default function MobilityPage() {
 
     const handleOrientationSelect = (orientation: MobilityOrientation) => {
         if (!draft) return;
-        const next = {...draft, orientation};
+        const selectedMajor = data?.majors.find((m) => m.slug === draft.majorSlug);
+        const keepMajor = selectedMajor && selectedMajor.track === orientation;
+        const next: MobilityProfile = {
+            ...draft,
+            orientation,
+            majorSlug: keepMajor ? draft.majorSlug : null,
+        };
+        setDraft(next);
+        void handleSave(next);
+    };
+
+    const handleMajorSelect = (majorSlug: string | null) => {
+        if (!draft) return;
+        const next: MobilityProfile = {
+            ...draft,
+            majorSlug: draft.majorSlug === majorSlug ? null : majorSlug,
+        };
         setDraft(next);
         void handleSave(next);
     };
@@ -231,7 +247,12 @@ export default function MobilityPage() {
 
     if (!data || !draft || !liveEval) return null;
 
-    const {orientationBreakdown, autoAverages, destinations, liveStats} = data;
+    const {orientationBreakdown, autoAverages, destinations, majors, majorBreakdown, liveStats} = data;
+    const fisaMajors = majors.filter((m) => m.track === "APPRENTISSAGE" && m.isOpen);
+    const classiqueMajors = majors.filter((m) => m.track === "CLASSIQUE" && m.isOpen);
+    const majorCountBySlug = new Map(majorBreakdown.map((item) => [item.slug, item.count]));
+    const totalFisaMajorVotes = fisaMajors.reduce((acc, m) => acc + (majorCountBySlug.get(m.slug) ?? 0), 0);
+    const totalClassiqueMajorVotes = classiqueMajors.reduce((acc, m) => acc + (majorCountBySlug.get(m.slug) ?? 0), 0);
     const remainingDestinations = destinations.filter(
         (d) => d.isOpen && !draft.wishes.includes(d.slug)
     );
@@ -412,17 +433,126 @@ export default function MobilityPage() {
                     </CardContent>
                 </Card>
 
-                {/* FISA Info Banner when Apprentissage is selected */}
+                {/* Major Choice Card (FISA I1 or Classique I2) */}
                 {draft.orientation === "APPRENTISSAGE" && (
                     <Card className="border-emerald-500/40 bg-emerald-500/5">
-                        <CardContent className="p-4 md:p-5 flex items-start gap-3">
-                            <Briefcase className="h-5 w-5 text-emerald-500 shrink-0 mt-0.5"/>
-                            <div className="space-y-1 text-sm">
-                                <p className="font-semibold">Mobilité en filière Apprentissage (FISA)</p>
-                                <p className="text-muted-foreground text-xs md:text-sm">
-                                    En apprentissage, tu ne participes pas au classement des groupes de mobilité S5. Ta mobilité internationale dure au minimum <strong>3 mois</strong> et se construit directement avec ton entreprise d&apos;accueil (mission en filiale à l&apos;étranger, stage de recherche, échange ou summer school). Tu peux tout de même consulter les destinations et statistiques ci-dessous.
-                                </p>
+                        <CardHeader className="pb-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                    <CardTitle className="text-base flex items-center gap-2">
+                                        <Briefcase className="h-4 w-4 text-emerald-500"/>
+                                        Ta majeure en Apprentissage (dès l&apos;I1)
+                                    </CardTitle>
+                                    <CardDescription className="text-xs mt-0.5">
+                                        En apprentissage (FISA), tu ne participes pas au pool mobilité S5 (mobilité de 3 mois min. avec ton entreprise) et tu choisis ta majeure dès l&apos;I1.
+                                    </CardDescription>
+                                </div>
+                                <Badge variant="outline" className="text-xs self-start sm:self-auto">
+                                    {totalFisaMajorVotes} choix enregistrés
+                                </Badge>
                             </div>
+                        </CardHeader>
+                        <CardContent>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                {fisaMajors.map((major) => {
+                                    const isSelected = draft.majorSlug === major.slug;
+                                    const count = majorCountBySlug.get(major.slug) ?? 0;
+                                    const pct = totalFisaMajorVotes > 0 ? Math.round((count / totalFisaMajorVotes) * 100) : 0;
+                                    return (
+                                        <button
+                                            key={major.slug}
+                                            type="button"
+                                            onClick={() => handleMajorSelect(major.slug)}
+                                            className={`text-left p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
+                                                isSelected
+                                                    ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
+                                                    : "border-border bg-background/70 hover:border-emerald-500/40"
+                                            }`}
+                                        >
+                                            <div className="flex items-start justify-between gap-2 mb-1">
+                                                <span className="font-semibold text-sm leading-snug">{major.name}</span>
+                                                {isSelected && (
+                                                    <Badge className="bg-emerald-600 text-[10px] shrink-0">Choisi</Badge>
+                                                )}
+                                            </div>
+                                            {major.description && (
+                                                <p className="text-xs text-muted-foreground mb-2.5">{major.description}</p>
+                                            )}
+                                            <div className="space-y-1">
+                                                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                                                    <div className="h-full bg-emerald-500" style={{width: `${pct}%`}}/>
+                                                </div>
+                                                <div className="flex justify-between text-[11px] text-muted-foreground tabular-nums">
+                                                    <span>{count} étudiant{count > 1 ? "s" : ""}</span>
+                                                    <span>{pct}%</span>
+                                                </div>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {draft.orientation === "CLASSIQUE" && (
+                    <Card>
+                        <CardHeader className="pb-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                    <CardTitle className="text-base flex items-center gap-2">
+                                        <GraduationCap className="h-4 w-4 text-primary"/>
+                                        Majeure envisagée (Parcours Classique — choix en I2)
+                                    </CardTitle>
+                                    <CardDescription className="text-xs mt-0.5">
+                                        Optionnel : indique dès maintenant la majeure qui t&apos;intéresse pour l&apos;I2 afin de voir les tendances de la promo.
+                                    </CardDescription>
+                                </div>
+                                {classiqueMajors.length > 0 && (
+                                    <Badge variant="outline" className="text-xs self-start sm:self-auto">
+                                        {totalClassiqueMajorVotes} choix enregistrés
+                                    </Badge>
+                                )}
+                            </div>
+                        </CardHeader>
+                        <CardContent>
+                            {classiqueMajors.length === 0 ? (
+                                <p className="text-xs text-muted-foreground italic">
+                                    La liste officielle des majeures du parcours classique (I2) sera ajoutée très prochainement.
+                                </p>
+                            ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                    {classiqueMajors.map((major) => {
+                                        const isSelected = draft.majorSlug === major.slug;
+                                        const count = majorCountBySlug.get(major.slug) ?? 0;
+                                        const pct = totalClassiqueMajorVotes > 0 ? Math.round((count / totalClassiqueMajorVotes) * 100) : 0;
+                                        return (
+                                            <button
+                                                key={major.slug}
+                                                type="button"
+                                                onClick={() => handleMajorSelect(major.slug)}
+                                                className={`text-left p-3 rounded-lg border-2 transition-all cursor-pointer ${
+                                                    isSelected
+                                                        ? "border-primary bg-primary/10"
+                                                        : "border-border bg-muted/20 hover:border-primary/40"
+                                                }`}
+                                            >
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <span className="font-semibold text-xs md:text-sm">{major.name}</span>
+                                                    {isSelected && <Badge className="text-[10px] shrink-0">Choisi</Badge>}
+                                                </div>
+                                                {major.description && (
+                                                    <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2">{major.description}</p>
+                                                )}
+                                                <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                                                    <span>{count} étudiant{count > 1 ? "s" : ""}</span>
+                                                    <span>{pct}%</span>
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </CardContent>
                     </Card>
                 )}
@@ -1102,6 +1232,78 @@ export default function MobilityPage() {
                     {/* TAB 3: LIVE DEMAND & STATS */}
                     <TabsContent value="demand" className="space-y-4">
                         <MobilityDemandChart destinations={destinations} liveStats={liveStats}/>
+
+                        {majors.length > 0 && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <Card>
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-base flex items-center gap-2">
+                                            <Briefcase className="h-4 w-4 text-emerald-500"/>
+                                            Majeures Apprentissage (I1)
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            Répartition anonyme ({totalFisaMajorVotes} réponse{totalFisaMajorVotes > 1 ? "s" : ""})
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent className="space-y-2.5">
+                                        {fisaMajors.map((m) => {
+                                            const count = majorCountBySlug.get(m.slug) ?? 0;
+                                            const pct = totalFisaMajorVotes > 0 ? Math.round((count / totalFisaMajorVotes) * 100) : 0;
+                                            return (
+                                                <div key={m.slug} className="space-y-1 text-xs">
+                                                    <div className="flex justify-between">
+                                                        <span className="font-medium">{m.name}</span>
+                                                        <span className="text-muted-foreground tabular-nums">
+                                                            {count} ({pct}%)
+                                                        </span>
+                                                    </div>
+                                                    <div className="h-2 rounded-full bg-muted overflow-hidden">
+                                                        <div className="h-full bg-emerald-500" style={{width: `${pct}%`}}/>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </CardContent>
+                                </Card>
+
+                                <Card>
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-base flex items-center gap-2">
+                                            <GraduationCap className="h-4 w-4 text-primary"/>
+                                            Majeures Parcours Classique (I2)
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            Répartition anonyme ({totalClassiqueMajorVotes} réponse{totalClassiqueMajorVotes > 1 ? "s" : ""})
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent className="space-y-2.5">
+                                        {classiqueMajors.length === 0 ? (
+                                            <p className="text-xs text-muted-foreground italic">
+                                                Aucune majeure classique configurée pour le moment.
+                                            </p>
+                                        ) : (
+                                            classiqueMajors.map((m) => {
+                                                const count = majorCountBySlug.get(m.slug) ?? 0;
+                                                const pct = totalClassiqueMajorVotes > 0 ? Math.round((count / totalClassiqueMajorVotes) * 100) : 0;
+                                                return (
+                                                    <div key={m.slug} className="space-y-1 text-xs">
+                                                        <div className="flex justify-between">
+                                                            <span className="font-medium">{m.name}</span>
+                                                            <span className="text-muted-foreground tabular-nums">
+                                                                {count} ({pct}%)
+                                                            </span>
+                                                        </div>
+                                                        <div className="h-2 rounded-full bg-muted overflow-hidden">
+                                                            <div className="h-full bg-primary" style={{width: `${pct}%`}}/>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            </div>
+                        )}
 
                         <Card>
                             <CardHeader className="pb-2">
