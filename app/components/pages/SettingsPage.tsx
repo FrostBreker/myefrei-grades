@@ -1,5 +1,7 @@
 "use client";
 
+import { toast } from "@components/ui/ToastProvider";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -69,7 +71,7 @@ export default function SettingsPage({ user }: SettingsPageProps) {
             }
         } catch (error) {
             console.error("Error saving profile:", error);
-            alert("Erreur lors de la sauvegarde du profil");
+            toast.error("Erreur lors de la sauvegarde du profil");
             setText("error-Erreur lors de la mise à jour du profil");
         } finally {
             setTimeout(() => {
@@ -89,11 +91,11 @@ export default function SettingsPage({ user }: SettingsPageProps) {
             if (response.ok) {
                 await signOut({ callbackUrl: "/" });
             } else {
-                alert("Erreur lors de la suppression du compte");
+                toast.error("Erreur lors de la suppression du compte");
             }
         } catch (error) {
             console.error("Error deleting account:", error);
-            alert("Erreur lors de la suppression du compte");
+            toast.error("Erreur lors de la suppression du compte");
         } finally {
             setIsDeleting(false);
             setDeleteDialogOpen(false);

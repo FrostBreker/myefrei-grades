@@ -1,4 +1,5 @@
 import React, {Fragment, useEffect, useState} from 'react';
+import { toast } from "@components/ui/ToastProvider";
 import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger} from "@/components/ui/dialog";
 import {Button} from "@/components/ui/button";
 import {AlertTriangle, BookOpen, Loader2, RefreshCw} from "lucide-react";
@@ -51,7 +52,7 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
             const deleteData = await deleteResponse.json();
 
             if (!deleteData.success) {
-                alert(`❌ Erreur lors de la suppression : ${deleteData.error}`);
+                toast.error(`Erreur lors de la suppression : ${deleteData.error}`);
                 setChangingPath(false);
                 return;
             }
@@ -73,18 +74,18 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
             const addData = await addResponse.json();
 
             if (addData.success) {
-                alert("✅ Parcours changé avec succès !");
+                toast.success("Parcours changé avec succès !");
                 setChangePathDialogOpen(false);
                 setConfirmChangeDialogOpen(false);
                 setSelectedChangeOption(null);
                 setSelectedBranch("");
                 refreshData();
             } else {
-                alert(`❌ Erreur lors de l'ajout : ${addData.error}`);
+                toast.error(`Erreur lors de l'ajout : ${addData.error}`);
             }
         } catch (error) {
             console.error("Error changing path:", error);
-            alert("❌ Erreur lors du changement de parcours");
+            toast.error("Erreur lors du changement de parcours");
         } finally {
             setChangingPath(false);
         }

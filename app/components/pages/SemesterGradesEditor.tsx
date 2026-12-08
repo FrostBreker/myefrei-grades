@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +33,8 @@ import {
     RotateCcw,
     Lock,
     FlaskConical,
-    ClipboardPaste
+    ClipboardPaste,
+    Share2
 } from "lucide-react";
 import { UserSemester, UE, SubGradeEntry } from "@lib/grades/types";
 import {
@@ -53,6 +54,8 @@ import {
 } from "@lib/grades/whatIf";
 import WhatIfPanel from "@components/grades/WhatIfPanel";
 import ImportMyEfreiDialog from "@components/grades/ImportMyEfreiDialog";
+import SemesterExportDialog from "@components/grades/SemesterExportDialog";
+import { toast } from "@components/ui/ToastProvider";
 
 interface SemesterGradesEditorProps {
     semester: UserSemester;
@@ -89,6 +92,7 @@ export default function SemesterGradesEditor({
     const [importDialogOpen, setImportDialogOpen] = useState<boolean>(
         initialOpenImport && !semester.locked && !initialSimulationMode
     );
+    const [exportDialogOpen, setExportDialogOpen] = useState<boolean>(false);
     const [simulatedUes, setSimulatedUes] = useState<UE[]>(() => normalizeUEsWithSubGrades(semester.ues));
     const [cohortDistribution, setCohortDistribution] = useState<CohortDistributionPayload | null>(null);
     const [cohortLoaded, setCohortLoaded] = useState(false);
@@ -337,7 +341,7 @@ export default function SemesterGradesEditor({
         }
     };
 
-    const saveUesToServer = async (targetUes: UE[]) => {
+    const saveUesToServer = useCallback(async (targetUes: UE[]) => {
         if (semester.locked) return;
         setSaving(true);
         try {
@@ -355,20 +359,50 @@ export default function SemesterGradesEditor({
             if (data.success) {
                 setHasChanges(false);
                 onUpdate(data.semester);
-                alert("✅ Notes enregistrées !");
+                toast.success("Notes enregistrées !");
             } else {
-                alert(`❌ Erreur : ${data.error}`);
+                toast.error(`Erreur : ${data.error}`);
             }
         } catch (error) {
             console.error("Error saving grades:", error);
-            alert("❌ Erreur lors de l'enregistrement");
+            toast.error("Erreur lors de l'enregistrement");
         } finally {
             setSaving(false);
         }
-    };
+    }, [semester._id, semester.locked, onUpdate]);
 
-    const handleSave = async () => {
+    const handleSave = useCallback(async () => {
         await saveUesToServer(ues);
+    }, [saveUesToServer, ues]);
+
+    // Keyboard shortcut: Cmd/Ctrl + S to save grades quickly
+    useEffect(() => {
+        const onKeyDown = (e: globalThis.KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+                e.preventDefault();
+                if (!semester.locked && !isSimulating && hasChanges && !saving) {
+                    void handleSave();
+                } else if (!semester.locked && !isSimulating && !hasChanges) {
+                    toast.info("Aucune modification à enregistrer.");
+                }
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [semester.locked, isSimulating, hasChanges, saving, handleSave]);
+
+    // Enter key moves focus to the next visible grade input
+    const handleGradeInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const inputs = Array.from(
+            document.querySelectorAll<HTMLInputElement>('input[data-grade-input="true"]')
+        ).filter((el) => !el.disabled && el.offsetParent !== null);
+        const currentIdx = inputs.indexOf(e.currentTarget);
+        if (currentIdx >= 0 && currentIdx + 1 < inputs.length) {
+            inputs[currentIdx + 1].focus();
+            inputs[currentIdx + 1].select();
+        }
     };
 
     const handleApplyImportedGrades = async (updatedUes: UE[], saveImmediately: boolean) => {
@@ -587,6 +621,16 @@ export default function SemesterGradesEditor({
                     )}
                     <Button
                         type="button"
+                        variant="outline"
+                        size="default"
+                        onClick={() => setExportDialogOpen(true)}
+                        className="flex-1 sm:flex-none cursor-pointer"
+                    >
+                        <Share2 className="h-4 w-4 mr-2" />
+                        Exporter
+                    </Button>
+                    <Button
+                        type="button"
                         variant={isSimulating ? "default" : "outline"}
                         size="default"
                         onClick={handleToggleSimulation}
@@ -604,6 +648,7 @@ export default function SemesterGradesEditor({
                             onClick={handleSave}
                             disabled={saving || !hasChanges || semester.locked}
                             size="default"
+                            title="Enregistrer (Cmd/Ctrl + S)"
                             className="flex-1 sm:flex-none cursor-pointer"
                         >
                             {saving ? (
@@ -626,6 +671,13 @@ export default function SemesterGradesEditor({
                     onApplyGrades={handleApplyImportedGrades}
                 />
             )}
+
+            <SemesterExportDialog
+                open={exportDialogOpen}
+                onOpenChange={setExportDialogOpen}
+                semester={semester}
+                uesOverride={displayedUes}
+            />
 
             {/* Summary Card */}
             <Card className={isSimulating ? "border-violet-500/40" : undefined}>
@@ -922,10 +974,12 @@ export default function SemesterGradesEditor({
                                                                                                     min="0"
                                                                                                     max={grade.maxGrade}
                                                                                                     step="0.01"
+                                                                                                    data-grade-input="true"
                                                                                                     value={grade.grade ?? ""}
                                                                                                     onChange={(e) =>
                                                                                                         handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
                                                                                                     }
+                                                                                                    onKeyDown={handleGradeInputKeyDown}
                                                                                                     disabled={isReadOnly}
                                                                                                     className={`w-16 text-center h-8 ${
                                                                                                         isSimulatedDiff ? "border-violet-500/60" : ""
@@ -1056,10 +1110,12 @@ export default function SemesterGradesEditor({
                                                                                                             min="0"
                                                                                                             max={grade.maxGrade}
                                                                                                             step="0.01"
+                                                                                                            data-grade-input="true"
                                                                                                             value={grade.grade ?? ""}
                                                                                                             onChange={(e) =>
                                                                                                                 handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
                                                                                                             }
+                                                                                                            onKeyDown={handleGradeInputKeyDown}
                                                                                                             disabled={isReadOnly}
                                                                                                             className={`w-20 text-center ${
                                                                                                                 isSimulatedDiff ? "border-violet-500/60" : ""

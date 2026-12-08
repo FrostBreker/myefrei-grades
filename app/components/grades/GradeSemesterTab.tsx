@@ -3,7 +3,8 @@ import {TabsContent} from "@/components/ui/tabs";
 import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
-import {BookOpen, ClipboardPaste, Edit, Eye, FlaskConical, Lock} from "lucide-react";
+import {BookOpen, ClipboardPaste, Edit, Eye, FlaskConical, Lock, Share2} from "lucide-react";
+import SemesterExportDialog from "@components/grades/SemesterExportDialog";
 import {Module, UserSemester} from "@lib/grades/types";
 import {
     getDisplaySemesterLabel,
@@ -26,6 +27,7 @@ type Props = {
 function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, branches = [], selectedBranch = "", onBranchChange}: Props) {
     const [showBranchDialog, setShowBranchDialog] = useState(false);
     const [tempSelectedBranch, setTempSelectedBranch] = useState(selectedBranch || "");
+    const [exportOpen, setExportOpen] = useState(false);
     const resolvedFiliere = filiere ?? semester?.filiere;
     const displaySemNumber = getDisplaySemesterNumber(resolvedFiliere, semNumber);
     const displaySemLabel = getDisplaySemesterLabel(resolvedFiliere, semNumber);
@@ -248,7 +250,21 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
                                     <FlaskConical className="h-4 w-4 mr-2"/>
                                     Simuler (What-If)
                                 </Button>
+                                <Button
+                                    onClick={() => setExportOpen(true)}
+                                    variant="outline"
+                                    className="sm:w-auto cursor-pointer"
+                                    title="Exporter en PDF ou carte bilan PNG"
+                                >
+                                    <Share2 className="h-4 w-4 mr-2"/>
+                                    Exporter
+                                </Button>
                             </div>
+                            <SemesterExportDialog
+                                open={exportOpen}
+                                onOpenChange={setExportOpen}
+                                semester={semester}
+                            />
                         </div>
                     </CardContent>
                 </Card>

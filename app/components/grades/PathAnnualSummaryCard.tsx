@@ -1,5 +1,7 @@
 "use client";
 
+import { toast } from "@components/ui/ToastProvider";
+
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -110,13 +112,14 @@ export default function PathAnnualSummaryCard({
             const data = await response.json();
             if (data.success) {
                 setDialogOpen(false);
+                toast.success("Classement enregistré !");
                 onRankingUpdated();
             } else {
-                alert(`❌ Erreur : ${data.error}`);
+                toast.error(`Erreur : ${data.error}`);
             }
         } catch (err) {
             console.error("Error saving manual ranking:", err);
-            alert("❌ Erreur lors de l'enregistrement du classement");
+            toast.error("Erreur lors de l'enregistrement du classement");
         } finally {
             setSaving(false);
         }
@@ -137,9 +140,10 @@ export default function PathAnnualSummaryCard({
             const data = await response.json();
             if (data.success) {
                 setDialogOpen(false);
+                toast.success("Classement manuel supprimé.");
                 onRankingUpdated();
             } else {
-                alert(`❌ Erreur : ${data.error}`);
+                toast.error(`Erreur : ${data.error}`);
             }
         } catch (err) {
             console.error("Error clearing manual ranking:", err);

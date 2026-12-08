@@ -1,4 +1,4 @@
-import type {Metadata} from "next";
+import type {Metadata, Viewport} from "next";
 import {Geist, Geist_Mono} from "next/font/google";
 import "./globals.css";
 import Provider from "@components/Provider";
@@ -18,6 +18,19 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
     title: "MyEFREI Grades - Tes notes EFREI, enfin claires",
     description: "Un petit projet étudiant pour consulter tes notes EFREI facilement. Simple, rapide, et gratuit !",
+    icons: {
+        icon: "/icon.svg",
+        apple: "/icon.svg",
+    },
+    appleWebApp: {
+        capable: true,
+        title: "MyEFREI Grades",
+        statusBarStyle: "default",
+    },
+};
+
+export const viewport: Viewport = {
+    themeColor: "#4f46e5",
 };
 
 // Server-side only - evaluated once during build/render

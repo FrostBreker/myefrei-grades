@@ -1,6 +1,7 @@
 "use client";
 
-import React, {useEffect, useMemo, useState} from "react";
+import React, {useCallback, useEffect, useMemo, useState} from "react";
+import {toast} from "@components/ui/ToastProvider";
 import {
     MobilityDestination,
     MobilityEntryTrack,
@@ -41,10 +42,12 @@ import {
     Loader2,
     Plus,
     Save,
+    Search,
     ShieldAlert,
     Sparkles,
     Trash2,
     Users,
+    X,
     XCircle,
 } from "lucide-react";
 
@@ -85,6 +88,9 @@ export default function MobilityPage() {
     const [saveMessage, setSaveMessage] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [regionFilter, setRegionFilter] = useState<"Toutes" | MobilityRegion>("Toutes");
+    const [searchQuery, setSearchQuery] = useState<string>("");
+    const [probabilityFilter, setProbabilityFilter] = useState<"all" | "elevee" | "accessible" | "eligible">("all");
+    const [sortBy, setSortBy] = useState<"default" | "probability" | "capacity" | "name">("default");
     const [isDirty, setIsDirty] = useState(false);
 
     useEffect(() => {
@@ -148,7 +154,7 @@ export default function MobilityPage() {
         setSaveMessage(null);
     };
 
-    const handleSave = async (overrideDraft?: MobilityProfile) => {
+    const handleSave = useCallback(async (overrideDraft?: MobilityProfile) => {
         const toSave = overrideDraft ?? draft;
         if (!toSave) return;
         setSaving(true);
@@ -167,12 +173,30 @@ export default function MobilityPage() {
             setDraft(overview.profile);
             setIsDirty(false);
             setSaveMessage("Vœux et profil enregistrés !");
+            toast.success("Vœux et profil de mobilité enregistrés !");
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Erreur de sauvegarde");
+            const msg = err instanceof Error ? err.message : "Erreur de sauvegarde";
+            setError(msg);
+            toast.error(msg);
         } finally {
             setSaving(false);
         }
-    };
+    }, [draft]);
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+                e.preventDefault();
+                if (isDirty && !saving) {
+                    void handleSave();
+                } else if (!isDirty) {
+                    toast.info("Aucune modification à enregistrer.");
+                }
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isDirty, saving, handleSave]);
 
     const handleOrientationSelect = (orientation: MobilityOrientation) => {
         if (!draft) return;
@@ -269,10 +293,43 @@ export default function MobilityPage() {
     const remainingDestinations = destinations.filter(
         (d) => d.isOpen && !draft.wishes.includes(d.slug)
     );
-    const filteredDestinations =
-        regionFilter === "Toutes"
-            ? destinations
-            : destinations.filter((d) => d.region === regionFilter);
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const probOrder: Record<MobilityProbabilityLevel, number> = {
+        elevee: 3,
+        moyenne: 2,
+        faible: 1,
+        ineligible: 0,
+    };
+    const filteredDestinations = destinations
+        .filter((d) => {
+            if (regionFilter !== "Toutes" && d.region !== regionFilter) return false;
+            if (normalizedQuery) {
+                const haystack = `${d.country} ${d.city} ${d.universityName} ${d.region}`.toLowerCase();
+                if (!haystack.includes(normalizedQuery)) return false;
+            }
+            if (probabilityFilter !== "all") {
+                const level = liveEval.destinations[d.slug]?.probability.level ?? "ineligible";
+                if (probabilityFilter === "elevee" && level !== "elevee") return false;
+                if (probabilityFilter === "accessible" && level !== "elevee" && level !== "moyenne") return false;
+                if (probabilityFilter === "eligible" && (!d.isOpen || level === "ineligible")) return false;
+            }
+            return true;
+        })
+        .sort((a, b) => {
+            if (sortBy === "probability") {
+                const pa = probOrder[liveEval.destinations[a.slug]?.probability.level ?? "ineligible"];
+                const pb = probOrder[liveEval.destinations[b.slug]?.probability.level ?? "ineligible"];
+                if (pb !== pa) return pb - pa;
+                return b.quotaMax - a.quotaMax;
+            }
+            if (sortBy === "capacity") {
+                return b.quotaMax - a.quotaMax;
+            }
+            if (sortBy === "name") {
+                return a.country.localeCompare(b.country, "fr");
+            }
+            return 0;
+        });
 
     const predictedBestDest = liveEval.predictedBestSlug
         ? destBySlug.get(liveEval.predictedBestSlug)
@@ -1147,21 +1204,108 @@ export default function MobilityPage() {
 
                     {/* TAB 2: DESTINATIONS CATALOG */}
                     <TabsContent value="destinations" className="space-y-4">
-                        <div className="flex flex-wrap items-center gap-2">
-                            {REGIONS.map((region) => (
-                                <Button
-                                    key={region}
-                                    type="button"
-                                    size="sm"
-                                    variant={regionFilter === region ? "default" : "outline"}
-                                    className="h-8 text-xs cursor-pointer"
-                                    onClick={() => setRegionFilter(region)}
+                        {/* Search, Probability filter & Sort bar */}
+                        <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center">
+                            <div className="relative flex-1">
+                                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <Input
+                                    type="text"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    placeholder="Rechercher un pays, une ville ou une université..."
+                                    className="pl-9 pr-8 h-9 text-sm"
+                                />
+                                {searchQuery && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSearchQuery("")}
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                                        aria-label="Effacer la recherche"
+                                    >
+                                        <X className="h-3.5 w-3.5" />
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                                <Select
+                                    value={probabilityFilter}
+                                    onValueChange={(v) =>
+                                        setProbabilityFilter(v as "all" | "elevee" | "accessible" | "eligible")
+                                    }
                                 >
-                                    {region}
-                                </Button>
-                            ))}
+                                    <SelectTrigger className="w-full sm:w-44 h-9 text-xs cursor-pointer">
+                                        <SelectValue placeholder="Chances d'accès" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all" className="cursor-pointer">Toutes les chances</SelectItem>
+                                        <SelectItem value="elevee" className="cursor-pointer">Chances élevées</SelectItem>
+                                        <SelectItem value="accessible" className="cursor-pointer">Élevées ou moyennes</SelectItem>
+                                        <SelectItem value="eligible" className="cursor-pointer">Éligibles uniquement</SelectItem>
+                                    </SelectContent>
+                                </Select>
+
+                                <Select
+                                    value={sortBy}
+                                    onValueChange={(v) =>
+                                        setSortBy(v as "default" | "probability" | "capacity" | "name")
+                                    }
+                                >
+                                    <SelectTrigger className="w-full sm:w-44 h-9 text-xs cursor-pointer">
+                                        <SelectValue placeholder="Trier par" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="default" className="cursor-pointer">Ordre par défaut</SelectItem>
+                                        <SelectItem value="probability" className="cursor-pointer">Meilleures chances</SelectItem>
+                                        <SelectItem value="capacity" className="cursor-pointer">Plus de places</SelectItem>
+                                        <SelectItem value="name" className="cursor-pointer">Pays (A → Z)</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
                         </div>
 
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                {REGIONS.map((region) => (
+                                    <Button
+                                        key={region}
+                                        type="button"
+                                        size="sm"
+                                        variant={regionFilter === region ? "default" : "outline"}
+                                        className="h-8 text-xs cursor-pointer"
+                                        onClick={() => setRegionFilter(region)}
+                                    >
+                                        {region}
+                                    </Button>
+                                ))}
+                            </div>
+                            <Badge variant="secondary" className="text-xs">
+                                {filteredDestinations.length} / {destinations.length} destinations
+                            </Badge>
+                        </div>
+
+                        {filteredDestinations.length === 0 ? (
+                            <Card className="border-dashed">
+                                <CardContent className="p-8 text-center space-y-2">
+                                    <Globe className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
+                                    <p className="text-sm font-medium">Aucune destination ne correspond à ces filtres</p>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => {
+                                            setRegionFilter("Toutes");
+                                            setSearchQuery("");
+                                            setProbabilityFilter("all");
+                                            setSortBy("default");
+                                        }}
+                                        className="cursor-pointer"
+                                    >
+                                        Réinitialiser les filtres
+                                    </Button>
+                                </CardContent>
+                            </Card>
+                        ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {filteredDestinations.map((dest) => {
                                 const ev = liveEval.destinations[dest.slug];
@@ -1304,6 +1448,7 @@ export default function MobilityPage() {
                                 );
                             })}
                         </div>
+                        )}
                     </TabsContent>
 
                     {/* TAB 3: LIVE DEMAND & STATS */}
