@@ -20,8 +20,9 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import {Button} from "@/components/ui/button";
-import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, ShieldAlert, Users, History, Trophy, Globe} from "lucide-react";
+import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, ShieldAlert, ShieldCheck, Users, History, Trophy, Globe} from "lucide-react";
 import {useIsAdmin} from "@lib/hooks/useIsAdmin";
+import {useGovernanceAccess} from "@lib/hooks/useGovernanceAccess";
 
 interface UserProfile {
     firstName?: string;
@@ -31,6 +32,7 @@ interface UserProfile {
 function Navbar() {
     const {data: session, status} = useSession();
     const {isAdmin} = useIsAdmin();
+    const governance = useGovernanceAccess();
     const user = session?.user;
     const [isOpen, setIsOpen] = useState(false);
     const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -76,10 +78,20 @@ function Navbar() {
     };
 
     const navigationLinks = [
-        {href: "/", label: "Accueil", icon: Home},
-        {href: "/grades", label: "Notes", icon: FileText},
-        {href: "/statistics", label: "Statistiques", icon: BarChart3},
-        {href: "/mobility", label: "Mobilité", icon: Globe},
+        {href: "/", label: "Accueil", icon: Home, badge: 0},
+        {href: "/grades", label: "Notes", icon: FileText, badge: 0},
+        {href: "/statistics", label: "Statistiques", icon: BarChart3, badge: 0},
+        {href: "/mobility", label: "Mobilité", icon: Globe, badge: 0},
+        ...(governance.hasAnyGovernanceRole
+            ? [
+                  {
+                      href: "/delegates",
+                      label: "Délégué",
+                      icon: ShieldCheck,
+                      badge: governance.openReportsCount,
+                  },
+              ]
+            : []),
     ];
 
     return (
@@ -105,6 +117,11 @@ function Navbar() {
                             >
                                 <Icon className="h-4 w-4"/>
                                 {link.label}
+                                {link.badge > 0 && (
+                                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
+                                        {link.badge}
+                                    </span>
+                                )}
                             </Link>
                         );
                     })}
@@ -191,6 +208,19 @@ function Navbar() {
                                                     <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2 pt-2">
                                                         Administration
                                                     </p>
+                                                    <Link
+                                                        href="/admin/governance"
+                                                        onClick={() => setIsOpen(false)}
+                                                        className="flex items-center gap-3 text-base font-medium transition-colors text-primary hover:text-primary/80 p-2 rounded-md hover:bg-accent"
+                                                    >
+                                                        <ShieldCheck className="h-5 w-5"/>
+                                                        Gouvernance & Requêtes
+                                                        {governance.pendingRequestsCount > 0 && (
+                                                            <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-xs font-semibold text-destructive-foreground">
+                                                                {governance.pendingRequestsCount}
+                                                            </span>
+                                                        )}
+                                                    </Link>
                                                     <Link
                                                         href="/admin/users"
                                                         onClick={() => setIsOpen(false)}
@@ -319,6 +349,19 @@ function Navbar() {
                                             <DropdownMenuLabel className="text-xs text-muted-foreground">
                                                 Administration
                                             </DropdownMenuLabel>
+                                            <DropdownMenuItem asChild className="cursor-pointer">
+                                                <Link href="/admin/governance" className="flex items-center justify-between gap-2">
+                                                    <span className="flex items-center gap-2">
+                                                        <ShieldCheck className="h-4 w-4"/>
+                                                        Gouvernance & Requêtes
+                                                    </span>
+                                                    {governance.pendingRequestsCount > 0 && (
+                                                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
+                                                            {governance.pendingRequestsCount}
+                                                        </span>
+                                                    )}
+                                                </Link>
+                                            </DropdownMenuItem>
                                             <DropdownMenuItem asChild className="cursor-pointer">
                                                 <Link href="/admin/users" className="flex items-center gap-2">
                                                     <Users className="h-4 w-4"/>

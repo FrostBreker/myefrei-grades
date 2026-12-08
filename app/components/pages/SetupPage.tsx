@@ -19,6 +19,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import {Label} from "@/components/ui/label";
+import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
 import {
     GraduationCap,
     Loader2,
@@ -671,9 +672,14 @@ export default function SetupPage() {
                 </Card>
 
                 {/* Help text */}
-                <p className="text-center text-sm text-muted-foreground mt-6 px-4">
-                    Tu pourras modifier ton parcours plus tard dans les notes
-                </p>
+                <div className="text-center mt-6 px-4 space-y-2">
+                    <p className="text-sm text-muted-foreground">
+                        Tu pourras modifier ton parcours plus tard dans les notes
+                    </p>
+                    <div>
+                        <RequestNewPathDialog triggerVariant="outline" />
+                    </div>
+                </div>
             </div>
         </div>
     );

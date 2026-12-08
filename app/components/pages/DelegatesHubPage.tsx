@@ -1,0 +1,261 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+    Crown,
+    FileEdit,
+    Inbox,
+    Loader2,
+    ShieldAlert,
+    ShieldCheck,
+    Trophy,
+    Users,
+} from "lucide-react";
+import {
+    DelegateRole,
+    GovernanceRequest,
+    GroupScope,
+    PromoScope,
+} from "@lib/governance/types";
+import DelegateTemplatesTab from "@components/delegates/DelegateTemplatesTab";
+import DelegateTeamTab from "@components/delegates/DelegateTeamTab";
+import DelegateModerationTab from "@components/delegates/DelegateModerationTab";
+import DelegateOfficialRankingsTab from "@components/delegates/DelegateOfficialRankingsTab";
+
+interface DelegatesHubPageProps {
+    userId: string;
+    userName: string;
+    isAdmin: boolean;
+    isPromoLeadAny: boolean;
+    roles: DelegateRole[];
+    promoScopes: PromoScope[];
+    groupScopes: GroupScope[];
+}
+
+export default function DelegatesHubPage({
+    userId,
+    userName,
+    isAdmin,
+    isPromoLeadAny,
+    roles,
+    promoScopes,
+}: DelegatesHubPageProps) {
+    const [activeTab, setActiveTab] = useState("templates");
+    const [myRequests, setMyRequests] = useState<GovernanceRequest[]>([]);
+    const [loadingRequests, setLoadingRequests] = useState(false);
+
+    const loadMyRequests = useCallback(async () => {
+        try {
+            const res = await fetch("/api/governance/requests?mine=true");
+            const data = await res.json();
+            if (data.success) {
+                setMyRequests(data.requests || []);
+            }
+        } catch {
+            // ignore
+        } finally {
+            setLoadingRequests(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+        const run = async () => {
+            if (!cancelled) await loadMyRequests();
+        };
+        void run();
+        return () => {
+            cancelled = true;
+        };
+    }, [loadMyRequests]);
+
+    const pendingCount = myRequests.filter((r) => r.status === "pending").length;
+
+    return (
+        <div className="min-h-screen bg-background py-8">
+            <div className="max-w-7xl mx-auto px-4 space-y-6">
+                {/* Header */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-3">
+                            <ShieldCheck className="h-8 w-8 text-primary" />
+                            <h1 className="text-3xl font-bold">Espace Délégué</h1>
+                        </div>
+                        <p className="text-muted-foreground mt-1">
+                            Bienvenue {userName} — gérez facilement les maquettes, votre équipe et la fiabilité de votre promo.
+                        </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                        {isAdmin && (
+                            <Badge className="bg-primary text-primary-foreground gap-1">
+                                <ShieldCheck className="h-3.5 w-3.5" />
+                                Admin
+                            </Badge>
+                        )}
+                        {roles.map((r) => (
+                            <Badge
+                                key={r._id}
+                                variant={r.role === "group_delegate" ? "default" : "secondary"}
+                                className="gap-1"
+                            >
+                                {(r.role === "group_delegate" || r.hasPromoLeadDelegation) && (
+                                    <Crown className="h-3 w-3 text-amber-400" />
+                                )}
+                                {r.scope.filiere} {r.scope.groupe} ({r.scope.academicYear}) ·{" "}
+                                {r.role === "group_delegate"
+                                    ? "Titulaire (Chef de promo)"
+                                    : r.hasPromoLeadDelegation
+                                    ? "Suppléant (Co-délégué Chef)"
+                                    : "Suppléant"}
+                            </Badge>
+                        ))}
+                    </div>
+                </div>
+
+                {/* Main Navigation Tabs */}
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+                    <TabsList className="flex flex-wrap h-auto gap-1 w-full justify-start">
+                        <TabsTrigger value="templates" className="cursor-pointer gap-1.5">
+                            <FileEdit className="h-4 w-4" />
+                            Maquettes & Templates
+                        </TabsTrigger>
+                        <TabsTrigger value="team" className="cursor-pointer gap-1.5">
+                            <Users className="h-4 w-4" />
+                            Équipe & Rôles
+                        </TabsTrigger>
+                        {isPromoLeadAny && (
+                            <TabsTrigger value="moderation" className="cursor-pointer gap-1.5">
+                                <ShieldAlert className="h-4 w-4" />
+                                Modération promo
+                            </TabsTrigger>
+                        )}
+                        {isPromoLeadAny && promoScopes.length > 0 && (
+                            <TabsTrigger value="rankings" className="cursor-pointer gap-1.5">
+                                <Trophy className="h-4 w-4" />
+                                Classements officiels
+                            </TabsTrigger>
+                        )}
+                        <TabsTrigger value="requests" className="cursor-pointer gap-1.5">
+                            <Inbox className="h-4 w-4" />
+                            Mes requêtes
+                            {pendingCount > 0 && (
+                                <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-xs">
+                                    {pendingCount}
+                                </Badge>
+                            )}
+                        </TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="templates">
+                        <DelegateTemplatesTab
+                            isAdmin={isAdmin}
+                            onRequestCreated={() => {
+                                void loadMyRequests();
+                            }}
+                        />
+                    </TabsContent>
+
+                    <TabsContent value="team">
+                        <DelegateTeamTab
+                            currentUserId={userId}
+                            isAdmin={isAdmin}
+                            isPromoLeadAny={isPromoLeadAny}
+                            myRoles={roles}
+                        />
+                    </TabsContent>
+
+                    {isPromoLeadAny && (
+                        <TabsContent value="moderation">
+                            <DelegateModerationTab promoScopes={promoScopes} isAdmin={isAdmin} />
+                        </TabsContent>
+                    )}
+
+                    {isPromoLeadAny && promoScopes.length > 0 && (
+                        <TabsContent value="rankings">
+                            <DelegateOfficialRankingsTab
+                                promoScopes={promoScopes}
+                                onSubmitted={() => {
+                                    void loadMyRequests();
+                                }}
+                            />
+                        </TabsContent>
+                    )}
+
+                    <TabsContent value="requests">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle className="text-base">Suivi de mes requêtes</CardTitle>
+                                <CardDescription>
+                                    Modifications de semestres verrouillés, soumissions de classements officiels et demandes de parcours.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                                {loadingRequests ? (
+                                    <div className="flex justify-center py-8">
+                                        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                                    </div>
+                                ) : myRequests.length === 0 ? (
+                                    <p className="text-sm text-muted-foreground text-center py-8">
+                                        Vous n&apos;avez soumis aucune requête pour le moment.
+                                    </p>
+                                ) : (
+                                    <div className="space-y-3">
+                                        {myRequests.map((req) => (
+                                            <div key={req._id} className="rounded-lg border p-3.5 space-y-1.5">
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <Badge variant="outline">
+                                                            {req.type === "template_change"
+                                                                ? "Modif template"
+                                                                : req.type === "official_ranking_submission"
+                                                                ? "Classement officiel"
+                                                                : "Nouveau parcours"}
+                                                        </Badge>
+                                                        <span className="text-sm font-medium">
+                                                            {req.scope.cursus} {req.scope.filiere}
+                                                            {req.scope.groupe ? ` · ${req.scope.groupe}` : ""} ({req.scope.academicYear})
+                                                        </span>
+                                                    </div>
+                                                    <Badge
+                                                        variant={
+                                                            req.status === "approved"
+                                                                ? "default"
+                                                                : req.status === "rejected"
+                                                                ? "destructive"
+                                                                : "secondary"
+                                                        }
+                                                    >
+                                                        {req.status === "pending"
+                                                            ? "En attente"
+                                                            : req.status === "approved"
+                                                            ? "Approuvée"
+                                                            : "Refusée"}
+                                                    </Badge>
+                                                </div>
+                                                {req.reason && (
+                                                    <p className="text-xs text-muted-foreground">{req.reason}</p>
+                                                )}
+                                                {req.reviewNote && (
+                                                    <p className="text-xs bg-muted/50 rounded p-2">
+                                                        <strong>Réponse admin :</strong> {req.reviewNote}
+                                                    </p>
+                                                )}
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Soumise le {new Date(req.createdAt).toLocaleDateString("fr-FR")}
+                                                </p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+                </Tabs>
+            </div>
+        </div>
+    );
+}
