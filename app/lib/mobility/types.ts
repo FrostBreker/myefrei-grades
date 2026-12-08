@@ -46,9 +46,21 @@ export interface MobilityMajor {
     shortName: string;
     track: MobilityMajorTrack;
     startLevel: "I1" | "I2";
+    isEnglish?: boolean;
     description: string;
     isOpen: boolean;
     updatedAt?: string;
+}
+
+export interface MobilityMinor {
+    slug: string;
+    name: string;
+}
+
+export interface MinorBreakdownItem {
+    slug: string;
+    name: string;
+    count: number;
 }
 
 export interface MobilityMajorDB extends Omit<MobilityMajor, "_id" | "updatedAt"> {
@@ -68,6 +80,7 @@ export interface MobilityProfile {
     userId: string;
     orientation: MobilityOrientation;
     majorSlug: string | null;
+    minorSlug: string | null;
     entryTrack: MobilityEntryTrack;
     isP2Pool: boolean;
     customAverages: {
@@ -160,8 +173,10 @@ export interface MobilityOverviewResponse {
     autoAverages: AutoDetectedAverages;
     destinations: MobilityDestination[];
     majors: MobilityMajor[];
+    minors: MobilityMinor[];
     evaluation: MobilityUserEvaluation;
     liveStats: Record<string, DestinationLiveStats>;
     orientationBreakdown: OrientationBreakdown;
     majorBreakdown: MajorBreakdownItem[];
+    minorBreakdown: MinorBreakdownItem[];
 }

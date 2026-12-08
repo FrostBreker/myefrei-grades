@@ -56,6 +56,7 @@ export async function PUT(req: NextRequest) {
                 shortName: String(body.shortName || body.name).trim(),
                 track,
                 startLevel: body.startLevel === "I2" ? "I2" : track === "CLASSIQUE" ? "I2" : "I1",
+                isEnglish: Boolean(body.isEnglish),
                 description: String(body.description || "").trim(),
                 isOpen: body.isOpen !== undefined ? Boolean(body.isOpen) : true,
             });

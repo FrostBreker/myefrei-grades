@@ -1,10 +1,11 @@
 import {ObjectId} from "mongodb";
 import clientPromise from "@lib/mongodb";
 import {DEFAULT_MOBILITY_DESTINATIONS} from "@lib/mobility/defaultDestinations";
-import {DEFAULT_MOBILITY_MAJORS} from "@lib/mobility/defaultMajors";
+import {DEFAULT_MOBILITY_MAJORS, DEFAULT_MOBILITY_MINORS} from "@lib/mobility/defaultMajors";
 import {
     AutoDetectedAverages,
     MajorBreakdownItem,
+    MinorBreakdownItem,
     MobilityDestination,
     MobilityDestinationDB,
     MobilityMajor,
@@ -34,6 +35,7 @@ function serializeMajor(doc: MobilityMajorDB): MobilityMajor {
         shortName: doc.shortName,
         track: doc.track,
         startLevel: doc.startLevel,
+        isEnglish: Boolean(doc.isEnglish),
         description: doc.description,
         isOpen: doc.isOpen,
         updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
@@ -73,6 +75,7 @@ function defaultMobilityProfile(userId: string, isP2: boolean): MobilityProfile 
         userId,
         orientation: "UNDECIDED",
         majorSlug: null,
+        minorSlug: null,
         entryTrack: "P1",
         isP2Pool: isP2,
         customAverages: {
@@ -96,6 +99,7 @@ function serializeProfile(doc: MobilityProfileDB, isP2Fallback: boolean): Mobili
         userId: doc.userId.toString(),
         orientation: doc.orientation ?? "UNDECIDED",
         majorSlug: doc.majorSlug ?? null,
+        minorSlug: doc.minorSlug ?? null,
         entryTrack: doc.entryTrack ?? "P1",
         isP2Pool: typeof doc.isP2Pool === "boolean" ? doc.isP2Pool : isP2Fallback,
         customAverages: {
@@ -356,6 +360,7 @@ export async function saveMobilityProfile(
         userId: userObjectId,
         orientation: payload.orientation ?? base.orientation,
         majorSlug: payload.majorSlug !== undefined ? (payload.majorSlug || null) : base.majorSlug,
+        minorSlug: payload.minorSlug !== undefined ? (payload.minorSlug || null) : base.minorSlug,
         entryTrack: payload.entryTrack ?? base.entryTrack,
         isP2Pool: auto.isP2,
         customAverages: {
@@ -426,6 +431,7 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
 
     const liveCandidates: LiveCohortCandidate[] = [];
     const majorCounts = new Map<string, number>();
+    const minorCounts = new Map<string, number>();
 
     for (const doc of allProfileDocs) {
         const uid = doc.userId.toString();
@@ -443,6 +449,9 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
 
         if (prof.majorSlug) {
             majorCounts.set(prof.majorSlug, (majorCounts.get(prof.majorSlug) ?? 0) + 1);
+        }
+        if (prof.minorSlug) {
+            minorCounts.set(prof.minorSlug, (minorCounts.get(prof.minorSlug) ?? 0) + 1);
         }
 
         // Only P2 CLASSIQUE students with at least 1 wish and a computable score enter the live S5 pool
@@ -477,14 +486,22 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
         count: majorCounts.get(m.slug) ?? 0,
     }));
 
+    const minorBreakdown: MinorBreakdownItem[] = DEFAULT_MOBILITY_MINORS.map((m) => ({
+        slug: m.slug,
+        name: m.name,
+        count: minorCounts.get(m.slug) ?? 0,
+    }));
+
     return {
         profile: userProfile,
         autoAverages: userAuto,
         destinations,
         majors,
+        minors: DEFAULT_MOBILITY_MINORS,
         evaluation,
         liveStats: liveSim.liveStats,
         orientationBreakdown,
         majorBreakdown,
+        minorBreakdown,
     };
 }

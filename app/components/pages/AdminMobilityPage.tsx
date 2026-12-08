@@ -62,6 +62,7 @@ const EMPTY_MAJOR: MobilityMajor = {
     shortName: "",
     track: "CLASSIQUE",
     startLevel: "I2",
+    isEnglish: false,
     description: "",
     isOpen: true,
 };
@@ -197,7 +198,7 @@ export default function AdminMobilityPage() {
     };
 
     const handleResetDefaultMajors = async () => {
-        if (!confirm("Réinitialiser les 3 majeures Apprentissage (FISA) par défaut ?")) return;
+        if (!confirm("Réinitialiser les 16 majeures par défaut (3 FISA I1 + 13 FISE I2) ?")) return;
         setSaving(true);
         setError(null);
         try {
@@ -372,7 +373,7 @@ export default function AdminMobilityPage() {
                                 className="gap-1.5 cursor-pointer"
                             >
                                 <RotateCcw className="h-4 w-4"/>
-                                Réinitialiser FISA (3 majeures)
+                                Réinitialiser (3 FISA + 13 FISE)
                             </Button>
                             <Button
                                 size="sm"
@@ -417,7 +418,9 @@ export default function AdminMobilityPage() {
                                             {majors.map((major) => (
                                                 <tr key={major.slug} className="hover:bg-muted/30">
                                                     <td className="py-2.5 pr-3">
-                                                        <div className="font-semibold">{major.name}</div>
+                                                        <div className="font-semibold">
+                                                            {major.isEnglish ? "🇬🇧 " : ""}{major.name}
+                                                        </div>
                                                         <div className="text-[11px] text-muted-foreground">
                                                             {major.slug}{major.description ? ` — ${major.description}` : ""}
                                                         </div>
@@ -738,7 +741,14 @@ export default function AdminMobilityPage() {
                                         onChange={(e) => setEditingMajor({...editingMajor, description: e.target.value})}
                                     />
                                 </div>
-                                <div className="flex items-center justify-between pt-2 sm:col-span-2">
+                                <div className="flex items-center justify-between pt-2">
+                                    <Label className="text-xs">Parcours anglophone (🇬🇧)</Label>
+                                    <Switch
+                                        checked={Boolean(editingMajor.isEnglish)}
+                                        onCheckedChange={(v) => setEditingMajor({...editingMajor, isEnglish: v})}
+                                    />
+                                </div>
+                                <div className="flex items-center justify-between pt-2">
                                     <Label className="text-xs">Majeure ouverte au choix</Label>
                                     <Switch
                                         checked={editingMajor.isOpen}

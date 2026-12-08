@@ -182,6 +182,7 @@ export default function MobilityPage() {
             ...draft,
             orientation,
             majorSlug: keepMajor ? draft.majorSlug : null,
+            minorSlug: orientation === "CLASSIQUE" ? draft.minorSlug : null,
         };
         setDraft(next);
         void handleSave(next);
@@ -192,6 +193,16 @@ export default function MobilityPage() {
         const next: MobilityProfile = {
             ...draft,
             majorSlug: draft.majorSlug === majorSlug ? null : majorSlug,
+        };
+        setDraft(next);
+        void handleSave(next);
+    };
+
+    const handleMinorSelect = (minorSlug: string) => {
+        if (!draft) return;
+        const next: MobilityProfile = {
+            ...draft,
+            minorSlug: minorSlug === "__none__" ? null : minorSlug,
         };
         setDraft(next);
         void handleSave(next);
@@ -247,12 +258,14 @@ export default function MobilityPage() {
 
     if (!data || !draft || !liveEval) return null;
 
-    const {orientationBreakdown, autoAverages, destinations, majors, majorBreakdown, liveStats} = data;
+    const {orientationBreakdown, autoAverages, destinations, majors, minors, majorBreakdown, minorBreakdown, liveStats} = data;
     const fisaMajors = majors.filter((m) => m.track === "APPRENTISSAGE" && m.isOpen);
     const classiqueMajors = majors.filter((m) => m.track === "CLASSIQUE" && m.isOpen);
     const majorCountBySlug = new Map(majorBreakdown.map((item) => [item.slug, item.count]));
+    const minorCountBySlug = new Map(minorBreakdown.map((item) => [item.slug, item.count]));
     const totalFisaMajorVotes = fisaMajors.reduce((acc, m) => acc + (majorCountBySlug.get(m.slug) ?? 0), 0);
     const totalClassiqueMajorVotes = classiqueMajors.reduce((acc, m) => acc + (majorCountBySlug.get(m.slug) ?? 0), 0);
+    const totalMinorVotes = minorBreakdown.reduce((acc, m) => acc + m.count, 0);
     const remainingDestinations = destinations.filter(
         (d) => d.isOpen && !draft.wishes.includes(d.slug)
     );
@@ -502,20 +515,20 @@ export default function MobilityPage() {
                                 <div>
                                     <CardTitle className="text-base flex items-center gap-2">
                                         <GraduationCap className="h-4 w-4 text-primary"/>
-                                        Majeure envisagée (Parcours Classique — choix en I2)
+                                        Majeure &amp; Mineure envisagées (FISE — choix en I2)
                                     </CardTitle>
                                     <CardDescription className="text-xs mt-0.5">
-                                        Optionnel : indique dès maintenant la majeure qui t&apos;intéresse pour l&apos;I2 afin de voir les tendances de la promo.
+                                        Majeure : 336h sur 2 semestres (🇬🇧 = parcours anglophone) · Mineure : électif de 56h (1 au choix).
                                     </CardDescription>
                                 </div>
                                 {classiqueMajors.length > 0 && (
                                     <Badge variant="outline" className="text-xs self-start sm:self-auto">
-                                        {totalClassiqueMajorVotes} choix enregistrés
+                                        {totalClassiqueMajorVotes} choix majeure
                                     </Badge>
                                 )}
                             </div>
                         </CardHeader>
-                        <CardContent>
+                        <CardContent className="space-y-4">
                             {classiqueMajors.length === 0 ? (
                                 <p className="text-xs text-muted-foreground italic">
                                     La liste officielle des majeures du parcours classique (I2) sera ajoutée très prochainement.
@@ -538,7 +551,9 @@ export default function MobilityPage() {
                                                 }`}
                                             >
                                                 <div className="flex items-start justify-between gap-2">
-                                                    <span className="font-semibold text-xs md:text-sm">{major.name}</span>
+                                                    <span className="font-semibold text-xs md:text-sm">
+                                                        {major.isEnglish ? "🇬🇧 " : ""}{major.name}
+                                                    </span>
                                                     {isSelected && <Badge className="text-[10px] shrink-0">Choisi</Badge>}
                                                 </div>
                                                 {major.description && (
@@ -551,6 +566,37 @@ export default function MobilityPage() {
                                             </button>
                                         );
                                     })}
+                                </div>
+                            )}
+
+                            {/* Mineure FISE (56h) */}
+                            {minors.length > 0 && (
+                                <div className="pt-3 border-t border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div className="space-y-0.5">
+                                        <Label className="text-xs font-semibold">Mineure envisagée (Électif de 56h — 1 par étudiant)</Label>
+                                        <p className="text-[11px] text-muted-foreground">
+                                            {totalMinorVotes} choix enregistrés sur la promo
+                                        </p>
+                                    </div>
+                                    <Select
+                                        value={draft.minorSlug ?? "__none__"}
+                                        onValueChange={handleMinorSelect}
+                                    >
+                                        <SelectTrigger className="w-full sm:w-96 cursor-pointer text-xs">
+                                            <SelectValue placeholder="Choisir une mineure (optionnel)"/>
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">Aucune mineure sélectionnée</SelectItem>
+                                            {minors.map((minor) => {
+                                                const count = minorCountBySlug.get(minor.slug) ?? 0;
+                                                return (
+                                                    <SelectItem key={minor.slug} value={minor.slug}>
+                                                        {minor.name} ({count})
+                                                    </SelectItem>
+                                                );
+                                            })}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                             )}
                         </CardContent>
@@ -1288,7 +1334,9 @@ export default function MobilityPage() {
                                                 return (
                                                     <div key={m.slug} className="space-y-1 text-xs">
                                                         <div className="flex justify-between">
-                                                            <span className="font-medium">{m.name}</span>
+                                                            <span className="font-medium">
+                                                                {m.isEnglish ? "🇬🇧 " : ""}{m.name}
+                                                            </span>
                                                             <span className="text-muted-foreground tabular-nums">
                                                                 {count} ({pct}%)
                                                             </span>
@@ -1303,6 +1351,35 @@ export default function MobilityPage() {
                                     </CardContent>
                                 </Card>
                             </div>
+                        )}
+
+                        {minorBreakdown.length > 0 && (
+                            <Card>
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="text-base">Mineures FISE (Électif 56h)</CardTitle>
+                                    <CardDescription className="text-xs">
+                                        Répartition anonyme ({totalMinorVotes} réponse{totalMinorVotes > 1 ? "s" : ""})
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    {minorBreakdown.map((m) => {
+                                        const pct = totalMinorVotes > 0 ? Math.round((m.count / totalMinorVotes) * 100) : 0;
+                                        return (
+                                            <div key={m.slug} className="space-y-1 text-xs">
+                                                <div className="flex justify-between gap-2">
+                                                    <span className="font-medium truncate">{m.name}</span>
+                                                    <span className="text-muted-foreground tabular-nums shrink-0">
+                                                        {m.count} ({pct}%)
+                                                    </span>
+                                                </div>
+                                                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                                                    <div className="h-full bg-indigo-500" style={{width: `${pct}%`}}/>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </CardContent>
+                            </Card>
                         )}
 
                         <Card>
