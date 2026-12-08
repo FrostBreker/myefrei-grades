@@ -17,6 +17,7 @@ import {
     ArrowRight
 } from "lucide-react";
 import { AcademicPath } from "@lib/grades/types";
+import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
 
 interface UserProfile {
     firstName: string;
@@ -210,6 +211,16 @@ export default function ProfilePage({ initialProfile, initialAcademicProfile }: 
                                         </div>
                                     </div>
                                 )}
+
+                                <div className="pt-3 border-t flex items-center justify-between flex-wrap gap-2">
+                                    <span className="text-xs text-muted-foreground">
+                                        Ton parcours ou ta filière n&apos;est pas encore disponible ?
+                                    </span>
+                                    <RequestNewPathDialog
+                                        triggerLabel="Demander un nouveau parcours"
+                                        triggerVariant="outline"
+                                    />
+                                </div>
                             </div>
                         ) : (
                             <div className="text-center py-8 space-y-4">
@@ -222,10 +233,17 @@ export default function ProfilePage({ initialProfile, initialAcademicProfile }: 
                                         Configure ton parcours académique pour commencer
                                     </p>
                                 </div>
-                                <Button onClick={() => router.push('/setup')}>
-                                    Configurer mon parcours
-                                    <ArrowRight className="ml-2 h-4 w-4" />
-                                </Button>
+                                <div className="flex flex-wrap justify-center gap-2">
+                                    <Button onClick={() => router.push('/setup')}>
+                                        Configurer mon parcours
+                                        <ArrowRight className="ml-2 h-4 w-4" />
+                                    </Button>
+                                    <RequestNewPathDialog
+                                        triggerLabel="Demander un nouveau parcours"
+                                        triggerVariant="outline"
+                                        triggerSize="default"
+                                    />
+                                </div>
                             </div>
                         )}
                     </CardContent>

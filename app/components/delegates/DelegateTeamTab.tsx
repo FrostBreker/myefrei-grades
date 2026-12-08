@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -349,7 +350,25 @@ export default function DelegateTeamTab({
                 </Card>
             )}
 
-            {promosGrouped.map((promo) => (
+            {promosGrouped.length === 0 ? (
+                <Card>
+                    <CardContent className="py-10 text-center text-muted-foreground space-y-3">
+                        <p>
+                            {isAdmin
+                                ? "Aucun groupe trouvé pour votre promotion actuelle."
+                                : "Aucun groupe accessible sur votre périmètre pour le moment."}
+                        </p>
+                        {isAdmin && (
+                            <Button variant="outline" size="sm" asChild>
+                                <Link href="/admin/governance">
+                                    Gérer toutes les promos dans l&apos;admin
+                                </Link>
+                            </Button>
+                        )}
+                    </CardContent>
+                </Card>
+            ) : (
+                promosGrouped.map((promo) => (
                 <Card key={promo.key}>
                     <CardHeader className="pb-3">
                         <CardTitle className="text-base">
@@ -488,7 +507,8 @@ export default function DelegateTeamTab({
                         </div>
                     </CardContent>
                 </Card>
-            ))}
+            ))
+            )}
         </div>
     );
 }

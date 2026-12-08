@@ -15,10 +15,29 @@ import {
     Shield,
     Zap,
     CheckCircle2,
-    ArrowRight
+    ArrowRight,
+    PlusCircle,
+    Sparkles
 } from "lucide-react";
+import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
 
-function HomePage({initialUserData}: {initialUserData: User | null}) {
+export interface SupportedPromoSummary {
+    cursus: string;
+    filiere: string;
+    groupes: string[];
+}
+
+interface HomePageProps {
+    initialUserData: User | null;
+    currentAcademicYear?: string;
+    supportedPromos?: SupportedPromoSummary[];
+}
+
+function HomePage({
+    initialUserData,
+    currentAcademicYear,
+    supportedPromos = [],
+}: HomePageProps) {
     // Get display name: firstName if available, otherwise email prefix
     const getDisplayName = () => {
         if (initialUserData?.firstName) {
@@ -165,6 +184,92 @@ function HomePage({initialUserData}: {initialUserData: User | null}) {
                             </Card>
                         );
                     })}
+                </div>
+            </section>
+
+            {/* Supported Promos Section */}
+            <section id="promos" className="px-4 py-20">
+                <div className="max-w-5xl mx-auto space-y-10">
+                    <div className="text-center space-y-4">
+                        <Badge variant="outline" className="px-4 py-2 gap-1.5">
+                            <Sparkles className="h-3.5 w-3.5 text-primary" />
+                            Année {currentAcademicYear || "en cours"}
+                        </Badge>
+                        <h2 className="text-3xl md:text-5xl font-bold tracking-tight">
+                            Promos supportées cette année
+                        </h2>
+                        <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
+                            Découvre les filières et groupes déjà prêts pour l&apos;année {currentAcademicYear || "en cours"}.
+                            La tienne n&apos;y est pas encore ? Demande son ajout en quelques secondes !
+                        </p>
+                    </div>
+
+                    {supportedPromos.length > 0 ? (
+                        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {supportedPromos.map((promo) => (
+                                <Card
+                                    key={`${promo.cursus}-${promo.filiere}`}
+                                    className="border hover:border-primary/40 transition-colors"
+                                >
+                                    <CardHeader className="pb-3">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <CardTitle className="text-lg flex items-center gap-2">
+                                                <GraduationCap className="h-5 w-5 text-primary shrink-0" />
+                                                {promo.cursus} {promo.filiere}
+                                            </CardTitle>
+                                            <Badge variant="secondary" className="text-xs">
+                                                {promo.groupes.length} groupe{promo.groupes.length > 1 ? "s" : ""}
+                                            </Badge>
+                                        </div>
+                                    </CardHeader>
+                                    <CardContent className="flex flex-wrap gap-1.5">
+                                        {promo.groupes.map((groupe) => (
+                                            <Badge key={groupe} variant="outline" className="text-xs">
+                                                {groupe}
+                                            </Badge>
+                                        ))}
+                                    </CardContent>
+                                </Card>
+                            ))}
+                        </div>
+                    ) : (
+                        <Card>
+                            <CardContent className="py-8 text-center text-muted-foreground">
+                                Les promotions pour l&apos;année {currentAcademicYear || "en cours"} sont en cours d&apos;ouverture.
+                            </CardContent>
+                        </Card>
+                    )}
+
+                    {/* Direct CTA to request a missing promo/path */}
+                    <Card className="border-2 border-dashed border-primary/30 bg-primary/5">
+                        <CardContent className="p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+                            <div className="space-y-1.5 text-center md:text-left">
+                                <h3 className="text-xl font-semibold">
+                                    Ta promo ou ton groupe n&apos;est pas encore dans la liste ?
+                                </h3>
+                                <p className="text-sm text-muted-foreground max-w-xl">
+                                    Propose directement l&apos;ajout de ton parcours — tu peux même te porter volontaire
+                                    comme délégué pour aider à maintenir la maquette de ta promo !
+                                </p>
+                            </div>
+                            {initialUserData ? (
+                                <RequestNewPathDialog
+                                    triggerLabel="Demander l'ajout de mon parcours"
+                                    triggerVariant="default"
+                                    triggerSize="default"
+                                />
+                            ) : (
+                                <Button
+                                    size="lg"
+                                    onClick={() => signIn("google", { callbackUrl: "/setup" })}
+                                    className="shrink-0 cursor-pointer gap-2"
+                                >
+                                    <PlusCircle className="h-4 w-4" />
+                                    Demander l&apos;ajout de mon parcours
+                                </Button>
+                            )}
+                        </CardContent>
+                    </Card>
                 </div>
             </section>
 

@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
-import { getGovernanceContext, isPromoLeadFor } from "@lib/governance/permissions";
+import {
+    getDelegateHubPromoScopes,
+    getGovernanceContext,
+    isPromoLeadFor,
+    matchesPromoScope,
+} from "@lib/governance/permissions";
 import {
     assignDelegateRole,
     getAllActiveDelegateRoles,
@@ -23,13 +28,16 @@ export async function GET(request: NextRequest) {
             const academicYear = searchParams.get("academicYear") || undefined;
             const cursus = searchParams.get("cursus") || undefined;
             const filiere = searchParams.get("filiere") || undefined;
+            const includeAllForAdmin = ctx.isAdmin && searchParams.get("scope") === "all";
+            const adminHubScopes = ctx.isAdmin && !includeAllForAdmin ? getDelegateHubPromoScopes(ctx) : [];
 
             const client = await clientPromise;
             const db = client.db();
 
             let roles = await getAllActiveDelegateRoles({ academicYear, cursus, filiere });
 
-            // Non-admins only see roles within their accessible promos/groups
+            // Non-admins only see roles within their accessible promos/groups;
+            // Admins on /delegates (without scope=all) see only their own promo like regular delegates
             if (!ctx.isAdmin) {
                 roles = roles.filter(
                     (r) =>
@@ -41,6 +49,10 @@ export async function GET(request: NextRequest) {
                                 g.filiere === r.scope.filiere &&
                                 g.groupe === r.scope.groupe
                         )
+                );
+            } else if (!includeAllForAdmin) {
+                roles = roles.filter((r) =>
+                    adminHubScopes.some((p) => matchesPromoScope(p, r.scope))
                 );
             }
 
@@ -60,13 +72,16 @@ export async function GET(request: NextRequest) {
 
             const groups = templates
                 .filter((t) => {
-                    if (ctx.isAdmin) return true;
                     const scope: GroupScope = {
                         academicYear: t.academicYear,
                         cursus: t.cursus,
                         filiere: t.filiere,
                         groupe: t.groupe,
                     };
+                    if (ctx.isAdmin) {
+                        if (includeAllForAdmin) return true;
+                        return adminHubScopes.some((p) => matchesPromoScope(p, scope));
+                    }
                     return (
                         isPromoLeadFor(ctx, scope) ||
                         ctx.groupScopes.some(

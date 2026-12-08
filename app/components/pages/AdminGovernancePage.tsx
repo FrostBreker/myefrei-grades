@@ -14,7 +14,10 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import {
+    Archive,
     CheckCircle2,
+    ChevronDown,
+    ChevronRight,
     Crown,
     FileEdit,
     History,
@@ -37,6 +40,7 @@ import {
     GovernanceRequestType,
 } from "@lib/governance/types";
 import { Cursus } from "@lib/grades/types";
+import { getCurrentAcademicYear, isAcademicYearLocked } from "@lib/grades/utils";
 import { toast } from "@components/ui/ToastProvider";
 
 interface GroupSlot {
@@ -83,6 +87,9 @@ export default function AdminGovernancePage() {
     const [roles, setRoles] = useState<DelegateRole[]>([]);
     const [groups, setGroups] = useState<GroupSlot[]>([]);
     const [loadingRoles, setLoadingRoles] = useState(true);
+    const [selectedRoleYear, setSelectedRoleYear] = useState<string>("");
+    const [selectedRolePromo, setSelectedRolePromo] = useState<string>("all");
+    const [showArchivedRoles, setShowArchivedRoles] = useState(false);
     const [selectedGroupKey, setSelectedGroupKey] = useState<string>("");
     const [selectedRoleType, setSelectedRoleType] = useState<"group_delegate" | "group_deputy">("group_delegate");
     const [userQuery, setUserQuery] = useState("");
@@ -114,7 +121,7 @@ export default function AdminGovernancePage() {
 
     const loadRoles = useCallback(async () => {
         try {
-            const res = await fetch("/api/governance/roles");
+            const res = await fetch("/api/governance/roles?scope=all");
             const data = await res.json();
             if (data.success) {
                 setRoles(data.roles || []);
@@ -228,7 +235,7 @@ export default function AdminGovernancePage() {
 
     const handleAssignRole = async (targetUser: SearchUser) => {
         const chosenGroup = groups.find(
-            (g) => `${g.academicYear}::${g.cursus}::${g.filiere}::${g.groupe}` === selectedGroupKey
+            (g) => `${g.academicYear}::${g.cursus}::${g.filiere}::${g.groupe}` === effectiveSelectedGroupKey
         );
         if (!chosenGroup) {
             toast.error("Sélectionnez d'abord un groupe cible");
@@ -315,6 +322,61 @@ export default function AdminGovernancePage() {
 
         return Array.from(map.values());
     }, [groups]);
+
+    const activePromosAll = useMemo(
+        () => promosGrouped.filter((p) => !isAcademicYearLocked(p.academicYear)),
+        [promosGrouped]
+    );
+
+    const archivedPromos = useMemo(
+        () => promosGrouped.filter((p) => isAcademicYearLocked(p.academicYear)),
+        [promosGrouped]
+    );
+
+    const availableActiveYears = useMemo(() => {
+        const years = Array.from(new Set(activePromosAll.map((p) => p.academicYear)));
+        return years.sort((a, b) => b.localeCompare(a));
+    }, [activePromosAll]);
+
+    const effectiveRoleYear = useMemo(() => {
+        if (selectedRoleYear && availableActiveYears.includes(selectedRoleYear)) {
+            return selectedRoleYear;
+        }
+        const currentYear = getCurrentAcademicYear();
+        if (availableActiveYears.includes(currentYear)) {
+            return currentYear;
+        }
+        return availableActiveYears[0] ?? "";
+    }, [selectedRoleYear, availableActiveYears]);
+
+    const promosForSelectedYear = useMemo(
+        () => activePromosAll.filter((p) => !effectiveRoleYear || p.academicYear === effectiveRoleYear),
+        [activePromosAll, effectiveRoleYear]
+    );
+
+    const effectiveRolePromo = useMemo(() => {
+        if (selectedRolePromo === "all") return "all";
+        if (promosForSelectedYear.some((p) => p.key === selectedRolePromo)) {
+            return selectedRolePromo;
+        }
+        return "all";
+    }, [selectedRolePromo, promosForSelectedYear]);
+
+    const visibleActivePromos = useMemo(() => {
+        if (effectiveRolePromo === "all") return promosForSelectedYear;
+        return promosForSelectedYear.filter((p) => p.key === effectiveRolePromo);
+    }, [promosForSelectedYear, effectiveRolePromo]);
+
+    const selectableGroups = useMemo(
+        () => visibleActivePromos.flatMap((p) => p.groups),
+        [visibleActivePromos]
+    );
+
+    const effectiveSelectedGroupKey = selectableGroups.some(
+        (g) => `${g.academicYear}::${g.cursus}::${g.filiere}::${g.groupe}` === selectedGroupKey
+    )
+        ? selectedGroupKey
+        : "";
 
     return (
         <div className="min-h-screen bg-background py-8">
@@ -584,6 +646,58 @@ export default function AdminGovernancePage() {
 
                     {/* TAB 2: PROMO LEADS & DELEGATES */}
                     <TabsContent value="roles" className="space-y-6">
+                        {/* Cascading Year -> Promo filter bar */}
+                        {availableActiveYears.length > 0 && (
+                            <Card>
+                                <CardContent className="p-4 flex flex-wrap items-center gap-3">
+                                    <span className="text-sm font-medium text-muted-foreground">
+                                        Filtrer l&apos;affichage :
+                                    </span>
+                                    <Select
+                                        value={effectiveRoleYear}
+                                        onValueChange={(val) => {
+                                            setSelectedRoleYear(val);
+                                            setSelectedRolePromo("all");
+                                            setSelectedGroupKey("");
+                                        }}
+                                    >
+                                        <SelectTrigger className="w-44">
+                                            <SelectValue placeholder="Année..." />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {availableActiveYears.map((y) => (
+                                                <SelectItem key={y} value={y}>
+                                                    Année {y}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+
+                                    <Select
+                                        value={effectiveRolePromo}
+                                        onValueChange={(val) => {
+                                            setSelectedRolePromo(val);
+                                            setSelectedGroupKey("");
+                                        }}
+                                    >
+                                        <SelectTrigger className="w-56">
+                                            <SelectValue placeholder="Toutes les promos" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="all">
+                                                Toutes les promos ({promosForSelectedYear.length})
+                                            </SelectItem>
+                                            {promosForSelectedYear.map((p) => (
+                                                <SelectItem key={p.key} value={p.key}>
+                                                    {p.cursus} {p.filiere} ({p.groups.length} groupe{p.groups.length > 1 ? "s" : ""})
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </CardContent>
+                            </Card>
+                        )}
+
                         <Card>
                             <CardHeader>
                                 <CardTitle className="flex items-center gap-2 text-lg">
@@ -596,16 +710,18 @@ export default function AdminGovernancePage() {
                             </CardHeader>
                             <CardContent className="space-y-4">
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                    <Select value={selectedGroupKey} onValueChange={setSelectedGroupKey}>
+                                    <Select value={effectiveSelectedGroupKey} onValueChange={setSelectedGroupKey}>
                                         <SelectTrigger>
                                             <SelectValue placeholder="Choisir un groupe..." />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            {groups.map((g) => {
+                                            {selectableGroups.map((g) => {
                                                 const key = `${g.academicYear}::${g.cursus}::${g.filiere}::${g.groupe}`;
                                                 return (
                                                     <SelectItem key={key} value={key}>
-                                                        {g.academicYear} · {g.cursus} {g.filiere} — {g.groupe}
+                                                        {effectiveRolePromo === "all"
+                                                            ? `${g.cursus} ${g.filiere} — ${g.groupe}`
+                                                            : g.groupe}
                                                     </SelectItem>
                                                 );
                                             })}
@@ -664,7 +780,7 @@ export default function AdminGovernancePage() {
                                                 </div>
                                                 <Button
                                                     size="sm"
-                                                    disabled={!selectedGroupKey || assigningUserId === u._id}
+                                                    disabled={!effectiveSelectedGroupKey || assigningUserId === u._id}
                                                     onClick={() => handleAssignRole(u)}
                                                     className="cursor-pointer"
                                                 >
@@ -687,8 +803,16 @@ export default function AdminGovernancePage() {
                                 <Loader2 className="h-7 w-7 animate-spin text-primary" />
                             </div>
                         ) : (
-                            <div className="space-y-4">
-                                {promosGrouped.map((promo) => {
+                            <div className="space-y-6">
+                                {visibleActivePromos.length === 0 ? (
+                                    <Card>
+                                        <CardContent className="py-10 text-center text-muted-foreground">
+                                            Aucune promotion active trouvée pour ce filtre.
+                                        </CardContent>
+                                    </Card>
+                                ) : (
+                                    <div className="space-y-4">
+                                        {visibleActivePromos.map((promo) => {
                                     const promoRoles = roles.filter(
                                         (r) =>
                                             r.scope.academicYear === promo.academicYear &&
@@ -795,6 +919,102 @@ export default function AdminGovernancePage() {
                                         </Card>
                                     );
                                 })}
+                                    </div>
+                                )}
+
+                                {/* Archived past academic years */}
+                                {archivedPromos.length > 0 && (
+                                    <div className="border rounded-lg bg-muted/20">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowArchivedRoles((prev) => !prev)}
+                                            className="w-full flex items-center justify-between p-4 text-left hover:bg-muted/40 transition-colors cursor-pointer rounded-lg"
+                                        >
+                                            <div className="flex items-center gap-2.5">
+                                                <Archive className="h-4 w-4 text-muted-foreground" />
+                                                <span className="font-medium text-sm">
+                                                    Années archivées ({archivedPromos.length} promotion{archivedPromos.length > 1 ? "s" : ""})
+                                                </span>
+                                            </div>
+                                            {showArchivedRoles ? (
+                                                <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                                            ) : (
+                                                <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                                            )}
+                                        </button>
+
+                                        {showArchivedRoles && (
+                                            <div className="px-4 pb-4 space-y-4">
+                                                {archivedPromos.map((promo) => {
+                                                    const promoRoles = roles.filter(
+                                                        (r) =>
+                                                            r.scope.academicYear === promo.academicYear &&
+                                                            r.scope.cursus === promo.cursus &&
+                                                            r.scope.filiere === promo.filiere
+                                                    );
+                                                    return (
+                                                        <Card key={promo.key} className="opacity-85">
+                                                            <CardHeader className="pb-3">
+                                                                <div className="flex items-center justify-between">
+                                                                    <CardTitle className="text-sm">
+                                                                        {promo.cursus} {promo.filiere} — {promo.academicYear}
+                                                                    </CardTitle>
+                                                                    <Badge variant="outline" className="text-xs">
+                                                                        Archivée · {promoRoles.length} rôle{promoRoles.length > 1 ? "s" : ""}
+                                                                    </Badge>
+                                                                </div>
+                                                            </CardHeader>
+                                                            <CardContent>
+                                                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                                                                    {promo.groups.map((g) => {
+                                                                        const gRoles = promoRoles.filter(
+                                                                            (r) => r.scope.groupe === g.groupe
+                                                                        );
+                                                                        return (
+                                                                            <div
+                                                                                key={g.templateId}
+                                                                                className="rounded-lg border p-3 space-y-1.5 bg-background"
+                                                                            >
+                                                                                <span className="font-semibold text-xs">{g.groupe}</span>
+                                                                                {gRoles.length === 0 ? (
+                                                                                    <p className="text-xs text-muted-foreground italic">
+                                                                                        Aucun délégué
+                                                                                    </p>
+                                                                                ) : (
+                                                                                    <div className="space-y-1">
+                                                                                        {gRoles.map((r) => (
+                                                                                            <div
+                                                                                                key={r._id}
+                                                                                                className="flex items-center justify-between gap-2 text-xs"
+                                                                                            >
+                                                                                                <span className="truncate">
+                                                                                                    {r.userName || r.userEmail} ({r.role === "group_delegate" ? "Titulaire" : "Suppléant"})
+                                                                                                </span>
+                                                                                                <Button
+                                                                                                    variant="ghost"
+                                                                                                    size="icon"
+                                                                                                    className="h-6 w-6 cursor-pointer shrink-0"
+                                                                                                    onClick={() => handleRevokeRole(r)}
+                                                                                                    title="Révoquer"
+                                                                                                >
+                                                                                                    <Trash2 className="h-3 w-3 text-destructive" />
+                                                                                                </Button>
+                                                                                            </div>
+                                                                                        ))}
+                                                                                    </div>
+                                                                                )}
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </CardContent>
+                                                        </Card>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         )}
                     </TabsContent>

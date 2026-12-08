@@ -4,7 +4,9 @@ import {
     canAccessGroupTemplate,
     canDirectEditTemplateSemester,
     computeTemplateSemesterDiff,
+    getDelegateHubPromoScopes,
     getGovernanceContext,
+    matchesPromoScope,
 } from "@lib/governance/permissions";
 import { createGovernanceRequest } from "@lib/governance/requestService";
 import { logGovernanceAction } from "@lib/governance/auditService";
@@ -24,7 +26,7 @@ import {
 } from "@lib/grades/types";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
     return instrumentApiRoute("governance/templates/GET", async () => {
         try {
             const ctx = await getGovernanceContext();
@@ -32,16 +34,24 @@ export async function GET() {
                 return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
             }
 
+            const { searchParams } = new URL(request.url);
+            const includeAllForAdmin = ctx.isAdmin && searchParams.get("scope") === "all";
+            const adminHubScopes = ctx.isAdmin ? getDelegateHubPromoScopes(ctx) : [];
+
             const allTemplates = await getAllYearTemplates();
             const accessible = allTemplates
-                .filter((t) =>
-                    canAccessGroupTemplate(ctx, {
+                .filter((t) => {
+                    const scope = {
                         academicYear: t.academicYear,
                         cursus: t.cursus,
                         filiere: t.filiere,
                         groupe: t.groupe,
-                    })
-                )
+                    };
+                    if (ctx.isAdmin && !includeAllForAdmin) {
+                        return adminHubScopes.some((p) => matchesPromoScope(p, scope));
+                    }
+                    return canAccessGroupTemplate(ctx, scope);
+                })
                 .map((t) => ({
                     ...t,
                     semesterLockStatus: {

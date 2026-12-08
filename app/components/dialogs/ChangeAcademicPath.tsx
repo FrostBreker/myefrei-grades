@@ -11,6 +11,7 @@ import {getDisplaySemesterShortLabel, isAcademicYearLocked} from "@lib/grades/ut
 import {TemplateOption} from "@components/client_types/templates";
 import {loadAvailableTemplates} from "@components/client_functions/templates";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import RequestNewPathDialog from "./RequestNewPathDialog";
 
 
 type ChangeAcademicPathProps = {
@@ -221,6 +222,9 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
                                                 </CardContent>
                                             </Card>
                                         ))}
+                                </div>
+                                <div className="pt-1 text-center">
+                                    <RequestNewPathDialog triggerVariant="link" />
                                 </div>
                                 <div className="flex gap-3 pt-4 border-t">
                                     <Button

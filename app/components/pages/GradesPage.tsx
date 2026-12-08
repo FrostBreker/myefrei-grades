@@ -30,6 +30,7 @@ import GradeSemesterTab from "@components/grades/GradeSemesterTab";
 import PathAnnualSummaryCard from "@components/grades/PathAnnualSummaryCard";
 import AddAcademicPath from "@components/dialogs/AddAcademicPath";
 import ChangeAcademicPath from "@components/dialogs/ChangeAcademicPath";
+import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
 
 interface GradesPageProps {
     initialProfile: AcademicProfile;
@@ -335,11 +336,17 @@ export default function GradesPage({
                                     </SelectContent>
                                 </Select>
                             </div>
-                            <ChangeAcademicPath
-                                activePath={activePath}
-                                refreshData={refreshData}
-                                disabled={false}
-                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                                <RequestNewPathDialog
+                                    triggerLabel="Demander un parcours"
+                                    triggerVariant="outline"
+                                />
+                                <ChangeAcademicPath
+                                    activePath={activePath}
+                                    refreshData={refreshData}
+                                    disabled={false}
+                                />
+                            </div>
                         </CardContent>
                     </Card>
                 </div>
