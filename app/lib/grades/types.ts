@@ -64,6 +64,9 @@ export interface SemesterData {
     name: string;
     ues: UE[];
     totalECTS: number;
+    locked?: boolean;
+    lockedAt?: Date | string;
+    lockedBy?: string;
 }
 
 // Academic Year Template - Main template type

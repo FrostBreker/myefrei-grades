@@ -371,6 +371,22 @@ export function isSemesterLocked(
 }
 
 /**
+ * Determine whether a template semester is locked for direct delegate edits.
+ * Locked if the admin explicitly locked that semester OR if the academic year has ended.
+ */
+export function isTemplateSemesterLocked(
+    template: { academicYear: string; semesters: { semester: number; locked?: boolean }[] },
+    semesterNumber: number,
+    referenceDate: Date = new Date()
+): boolean {
+    if (isAcademicYearLocked(template.academicYear, referenceDate)) {
+        return true;
+    }
+    const sem = template.semesters.find((s) => s.semester === semesterNumber);
+    return Boolean(sem?.locked);
+}
+
+/**
  * Get current academic year
  */
 export function getCurrentAcademicYear(): string {

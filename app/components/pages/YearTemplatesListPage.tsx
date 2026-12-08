@@ -12,14 +12,39 @@ import {
     TableHeader,
     TableRow,
 } from "@/components/ui/table";
-import { Plus, Trash2, Shield, Loader2, Calendar, BookOpen, Pencil } from "lucide-react";
+import { Plus, Trash2, Shield, Loader2, Calendar, BookOpen, Pencil, Lock, LockOpen } from "lucide-react";
 import { AcademicYearTemplate } from "@lib/grades/types";
-import { getDisplaySemesterShortLabel } from "@lib/grades/utils";
+import { getDisplaySemesterShortLabel, isAcademicYearLocked } from "@lib/grades/utils";
+import { toast } from "@components/ui/ToastProvider";
 import Link from "next/link";
 
 export default function YearTemplatesListPage() {
     const [templates, setTemplates] = useState<AcademicYearTemplate[]>([]);
     const [loading, setLoading] = useState(true);
+    const [lockingKey, setLockingKey] = useState<string | null>(null);
+
+    const handleToggleSemesterLock = async (templateId: string, semester: 1 | 2, nextLocked: boolean) => {
+        const key = `${templateId}:${semester}`;
+        setLockingKey(key);
+        try {
+            const response = await fetch(`/api/admin/year-templates/${templateId}/lock`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ semester, locked: nextLocked }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                toast.error(data.error || "Erreur lors du changement de verrouillage");
+                return;
+            }
+            toast.success(data.message || "Statut mis à jour");
+            await loadTemplates();
+        } catch {
+            toast.error("Erreur réseau");
+        } finally {
+            setLockingKey(null);
+        }
+    };
 
     const loadTemplates = async () => {
         try {
@@ -174,20 +199,64 @@ export default function YearTemplatesListPage() {
                                                 </TableCell>
                                                 <TableCell>{template.academicYear}</TableCell>
                                                 <TableCell>
-                                                    <div className="flex gap-2">
+                                                    <div className="flex flex-wrap gap-2">
                                                         {hasS1 ? (
-                                                            <Badge className="bg-green-500">
-                                                                {getDisplaySemesterShortLabel(template.filiere, 1)} ({s1?.ues.length} UEs, {s1?.totalECTS} ECTS)
-                                                            </Badge>
+                                                            (() => {
+                                                                const yearAutoLocked = isAcademicYearLocked(template.academicYear);
+                                                                const locked = Boolean(s1?.locked) || yearAutoLocked;
+                                                                const busy = lockingKey === `${template._id}:1`;
+                                                                return (
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={busy || yearAutoLocked}
+                                                                        onClick={() => handleToggleSemesterLock(template._id, 1, !s1?.locked)}
+                                                                        title={
+                                                                            yearAutoLocked
+                                                                                ? "Année passée (verrouillée automatiquement pour les délégués)"
+                                                                                : s1?.locked
+                                                                                ? "Verrouillé pour les délégués — cliquer pour déverrouiller"
+                                                                                : "Ouvert aux délégués — cliquer pour verrouiller"
+                                                                        }
+                                                                        className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium text-white transition-opacity cursor-pointer disabled:cursor-not-allowed disabled:opacity-75 ${
+                                                                            locked ? "bg-amber-600 hover:bg-amber-700" : "bg-green-600 hover:bg-green-700"
+                                                                        }`}
+                                                                    >
+                                                                        {locked ? <Lock className="h-3 w-3" /> : <LockOpen className="h-3 w-3" />}
+                                                                        {getDisplaySemesterShortLabel(template.filiere, 1)} ({s1?.ues.length} UEs)
+                                                                    </button>
+                                                                );
+                                                            })()
                                                         ) : (
                                                             <Badge variant="outline" className="text-muted-foreground">
                                                                 {getDisplaySemesterShortLabel(template.filiere, 1)} ✕
                                                             </Badge>
                                                         )}
                                                         {hasS2 ? (
-                                                            <Badge className="bg-blue-500">
-                                                                {getDisplaySemesterShortLabel(template.filiere, 2)} ({s2?.ues.length} UEs, {s2?.totalECTS} ECTS)
-                                                            </Badge>
+                                                            (() => {
+                                                                const yearAutoLocked = isAcademicYearLocked(template.academicYear);
+                                                                const locked = Boolean(s2?.locked) || yearAutoLocked;
+                                                                const busy = lockingKey === `${template._id}:2`;
+                                                                return (
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={busy || yearAutoLocked}
+                                                                        onClick={() => handleToggleSemesterLock(template._id, 2, !s2?.locked)}
+                                                                        title={
+                                                                            yearAutoLocked
+                                                                                ? "Année passée (verrouillée automatiquement pour les délégués)"
+                                                                                : s2?.locked
+                                                                                ? "Verrouillé pour les délégués — cliquer pour déverrouiller"
+                                                                                : "Ouvert aux délégués — cliquer pour verrouiller"
+                                                                        }
+                                                                        className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium text-white transition-opacity cursor-pointer disabled:cursor-not-allowed disabled:opacity-75 ${
+                                                                            locked ? "bg-amber-600 hover:bg-amber-700" : "bg-blue-600 hover:bg-blue-700"
+                                                                        }`}
+                                                                    >
+                                                                        {locked ? <Lock className="h-3 w-3" /> : <LockOpen className="h-3 w-3" />}
+                                                                        {getDisplaySemesterShortLabel(template.filiere, 2)} ({s2?.ues.length} UEs)
+                                                                    </button>
+                                                                );
+                                                            })()
                                                         ) : (
                                                             <Badge variant="outline" className="text-muted-foreground">
                                                                 {getDisplaySemesterShortLabel(template.filiere, 2)} ✕

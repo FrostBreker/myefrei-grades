@@ -77,6 +77,36 @@ export function ensureMongoIndexes(db: Db): Promise<void> {
                     { reporterUserId: 1, reportedUserId: 1, academicYear: 1, semester: 1 },
                     { background: true }
                 ),
+
+                // delegateRoles
+                db.collection("delegateRoles").createIndex(
+                    { userId: 1, active: 1 },
+                    { background: true }
+                ),
+                db.collection("delegateRoles").createIndex(
+                    { "scope.academicYear": 1, "scope.cursus": 1, "scope.filiere": 1, active: 1 },
+                    { background: true }
+                ),
+
+                // governanceRequests
+                db.collection("governanceRequests").createIndex(
+                    { status: 1, type: 1, createdAt: -1 },
+                    { background: true }
+                ),
+                db.collection("governanceRequests").createIndex(
+                    { requesterId: 1, createdAt: -1 },
+                    { background: true }
+                ),
+
+                // governanceAuditLogs
+                db.collection("governanceAuditLogs").createIndex(
+                    { createdAt: -1 },
+                    { background: true }
+                ),
+                db.collection("governanceAuditLogs").createIndex(
+                    { "scope.academicYear": 1, "scope.cursus": 1, "scope.filiere": 1, createdAt: -1 },
+                    { background: true }
+                ),
             ]);
         } catch (error) {
             // Never crash app startup if index creation encounters a transient error

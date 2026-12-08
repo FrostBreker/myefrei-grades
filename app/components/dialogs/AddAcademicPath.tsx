@@ -17,6 +17,7 @@ import {loadAvailableTemplates} from "@components/client_functions/templates";
 import {TemplateOption} from "@components/client_types/templates";
 import {AcademicPath} from "@lib/grades/types";
 import {getDisplaySemesterShortLabel, isAcademicYearLocked} from "@lib/grades/utils";
+import RequestNewPathDialog from "./RequestNewPathDialog";
 
 type AddAcademicPathProps = {
     onPathAdded: () => void;
@@ -250,6 +251,9 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
                                         </Card>
                                     );
                                 })}
+                            </div>
+                            <div className="flex justify-center pt-2">
+                                <RequestNewPathDialog triggerVariant="link" />
                             </div>
                             <div className="flex gap-3 pt-4 border-t">
                                 <Button
