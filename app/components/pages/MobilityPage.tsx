@@ -1,0 +1,1158 @@
+"use client";
+
+import React, {useEffect, useMemo, useState} from "react";
+import {
+    MobilityDestination,
+    MobilityEntryTrack,
+    MobilityOrientation,
+    MobilityOverviewResponse,
+    MobilityProbabilityLevel,
+    MobilityProfile,
+    MobilityRegion,
+    MobilitySelectivity,
+} from "@lib/mobility/types";
+import {evaluateUserMobility} from "@lib/mobility/simulator";
+import {MobilityDemandChart} from "@components/mobility/MobilityDemandChart";
+import {Card, CardContent, CardDescription, CardHeader, CardTitle} from "@/components/ui/card";
+import {Button} from "@/components/ui/button";
+import {Badge} from "@/components/ui/badge";
+import {Input} from "@/components/ui/input";
+import {Label} from "@/components/ui/label";
+import {Switch} from "@/components/ui/switch";
+import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
+import {
+    AlertTriangle,
+    ArrowDown,
+    ArrowUp,
+    Briefcase,
+    CheckCircle2,
+    Compass,
+    Globe,
+    GraduationCap,
+    HelpCircle,
+    Info,
+    Loader2,
+    Plus,
+    Save,
+    ShieldAlert,
+    Sparkles,
+    Trash2,
+    Users,
+    XCircle,
+} from "lucide-react";
+
+const SELECTIVITY_BADGE: Record<MobilitySelectivity, { label: string; className: string }> = {
+    tres_haute: {label: "Très haute", className: "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"},
+    haute: {label: "Haute", className: "bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30"},
+    moyenne: {label: "Moyenne", className: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"},
+    accessible: {label: "Accessible", className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"},
+};
+
+const PROBABILITY_BADGE: Record<MobilityProbabilityLevel, { label: string; className: string }> = {
+    elevee: {label: "Élevée", className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"},
+    moyenne: {label: "Moyenne", className: "bg-amber-500/15 text-amber-600 dark:text-amber-400"},
+    faible: {label: "Faible", className: "bg-rose-500/15 text-rose-600 dark:text-rose-400"},
+    ineligible: {label: "Inéligible", className: "bg-destructive/15 text-destructive"},
+};
+
+const REGIONS: ("Toutes" | MobilityRegion)[] = [
+    "Toutes",
+    "Amérique du Nord",
+    "Europe",
+    "Asie",
+    "Afrique",
+];
+
+function formatDateFr(isoDate: string): string {
+    if (!isoDate) return "–";
+    const d = new Date(`${isoDate}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return isoDate;
+    return d.toLocaleDateString("fr-FR", {day: "2-digit", month: "2-digit", year: "numeric"});
+}
+
+export default function MobilityPage() {
+    const [data, setData] = useState<MobilityOverviewResponse | null>(null);
+    const [draft, setDraft] = useState<MobilityProfile | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
+    const [saveMessage, setSaveMessage] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [regionFilter, setRegionFilter] = useState<"Toutes" | MobilityRegion>("Toutes");
+    const [isDirty, setIsDirty] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        fetch("/api/mobility")
+            .then(async (res) => {
+                const json = await res.json();
+                if (!res.ok) throw new Error(json.error || "Erreur de chargement");
+                return json as MobilityOverviewResponse;
+            })
+            .then((overview) => {
+                if (!active) return;
+                setData(overview);
+                setDraft(overview.profile);
+                setLoading(false);
+            })
+            .catch((err) => {
+                if (!active) return;
+                setError(err instanceof Error ? err.message : "Erreur inconnue");
+                setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const destBySlug = useMemo(() => {
+        const map = new Map<string, MobilityDestination>();
+        for (const d of data?.destinations ?? []) {
+            map.set(d.slug, d);
+        }
+        return map;
+    }, [data?.destinations]);
+
+    // Real-time local evaluation as user edits grades, constraints, or wishes
+    const liveEval = useMemo(() => {
+        if (!data || !draft) return null;
+        return evaluateUserMobility(draft, data.autoAverages, data.destinations, {
+            assignments: data.evaluation.liveAssignedSlug && data.evaluation.liveAssignedWishIndex !== null
+                ? new Map([
+                    [
+                        draft.userId,
+                        {
+                            slug: data.evaluation.liveAssignedSlug,
+                            wishIndex: data.evaluation.liveAssignedWishIndex,
+                        },
+                    ],
+                ])
+                : new Map(),
+            rankByUserId: data.evaluation.livePoolRank !== null
+                ? new Map([[draft.userId, data.evaluation.livePoolRank]])
+                : new Map(),
+            liveStats: data.liveStats,
+            poolSize: data.evaluation.livePoolSize,
+        });
+    }, [data, draft]);
+
+    const updateDraft = (updater: (prev: MobilityProfile) => MobilityProfile) => {
+        setDraft((prev) => (prev ? updater(prev) : prev));
+        setIsDirty(true);
+        setSaveMessage(null);
+    };
+
+    const handleSave = async (overrideDraft?: MobilityProfile) => {
+        const toSave = overrideDraft ?? draft;
+        if (!toSave) return;
+        setSaving(true);
+        setSaveMessage(null);
+        setError(null);
+        try {
+            const res = await fetch("/api/mobility", {
+                method: "PUT",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(toSave),
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || "Erreur lors de la sauvegarde");
+            const overview = json as MobilityOverviewResponse;
+            setData(overview);
+            setDraft(overview.profile);
+            setIsDirty(false);
+            setSaveMessage("Vœux et profil enregistrés !");
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Erreur de sauvegarde");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleOrientationSelect = (orientation: MobilityOrientation) => {
+        if (!draft) return;
+        const next = {...draft, orientation};
+        setDraft(next);
+        void handleSave(next);
+    };
+
+    const addWish = (slug: string) => {
+        updateDraft((prev) => {
+            if (prev.wishes.includes(slug)) return prev;
+            return {...prev, wishes: [...prev.wishes, slug]};
+        });
+    };
+
+    const removeWish = (slug: string) => {
+        updateDraft((prev) => ({
+            ...prev,
+            wishes: prev.wishes.filter((w) => w !== slug),
+        }));
+    };
+
+    const moveWish = (index: number, direction: -1 | 1) => {
+        updateDraft((prev) => {
+            const target = index + direction;
+            if (target < 0 || target >= prev.wishes.length) return prev;
+            const next = [...prev.wishes];
+            [next[index], next[target]] = [next[target], next[index]];
+            return {...prev, wishes: next};
+        });
+    };
+
+    const autoFillWishes = () => {
+        if (!data) return;
+        const openSlugs = data.destinations.filter((d) => d.isOpen).map((d) => d.slug);
+        updateDraft((prev) => ({...prev, wishes: openSlugs.slice(0, 8)}));
+    };
+
+    if (loading) {
+        return (
+            <div className="min-h-screen flex items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-primary"/>
+            </div>
+        );
+    }
+
+    if (error && !data) {
+        return (
+            <div className="max-w-4xl mx-auto p-6">
+                <Card className="border-destructive">
+                    <CardContent className="p-6 text-center text-destructive">{error}</CardContent>
+                </Card>
+            </div>
+        );
+    }
+
+    if (!data || !draft || !liveEval) return null;
+
+    const {orientationBreakdown, autoAverages, destinations, liveStats} = data;
+    const remainingDestinations = destinations.filter(
+        (d) => d.isOpen && !draft.wishes.includes(d.slug)
+    );
+    const filteredDestinations =
+        regionFilter === "Toutes"
+            ? destinations
+            : destinations.filter((d) => d.region === regionFilter);
+
+    const predictedBestDest = liveEval.predictedBestSlug
+        ? destBySlug.get(liveEval.predictedBestSlug)
+        : null;
+    const liveAssignedDest = liveEval.liveAssignedSlug
+        ? destBySlug.get(liveEval.liveAssignedSlug)
+        : null;
+
+    const totalResponses = Math.max(1, orientationBreakdown.total);
+    const pctClassique = Math.round((orientationBreakdown.classique / totalResponses) * 100);
+    const pctApprentissage = Math.round((orientationBreakdown.apprentissage / totalResponses) * 100);
+    const pctUndecided = Math.max(0, 100 - pctClassique - pctApprentissage);
+
+    return (
+        <div className="min-h-screen bg-background py-4 md:py-8">
+            <div className="px-3 md:px-4 max-w-7xl mx-auto space-y-6">
+                {/* Header */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h1 className="text-2xl md:text-4xl font-bold flex items-center gap-3">
+                                <Globe className="h-6 w-6 md:h-8 md:w-8 text-primary"/>
+                                Mobilité &amp; Vœux ING1
+                            </h1>
+                            <Badge variant={autoAverages.isP2 ? "default" : "secondary"}>
+                                {autoAverages.isP2
+                                    ? "Pool P2 actif"
+                                    : `Mode projection (${autoAverages.latestLevel ?? "P1"})`}
+                            </Badge>
+                        </div>
+                        <p className="text-sm md:text-base text-muted-foreground mt-1">
+                            Choisis ton parcours ING1 (Classique S5 ou Apprentissage) et simule tes chances d&apos;obtenir chaque destination.
+                        </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        {saveMessage && (
+                            <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                                <CheckCircle2 className="h-3.5 w-3.5"/>
+                                {saveMessage}
+                            </span>
+                        )}
+                        <Button
+                            onClick={() => void handleSave()}
+                            disabled={saving || !isDirty}
+                            className="gap-2 cursor-pointer"
+                        >
+                            {saving ? <Loader2 className="h-4 w-4 animate-spin"/> : <Save className="h-4 w-4"/>}
+                            Enregistrer
+                        </Button>
+                    </div>
+                </div>
+
+                {error && (
+                    <div className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
+                        {error}
+                    </div>
+                )}
+
+                {/* Orientation Choice Card */}
+                <Card>
+                    <CardHeader className="pb-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                                <CardTitle className="text-base">Ton vœu d&apos;orientation pour l&apos;ING1</CardTitle>
+                                <CardDescription>
+                                    Modifiable à tout moment — les étudiants en apprentissage (FISA) sont automatiquement exclus du pool mobilité S5.
+                                </CardDescription>
+                            </div>
+                            <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+                                <Users className="h-3.5 w-3.5"/>
+                                {orientationBreakdown.total} réponse{orientationBreakdown.total > 1 ? "s" : ""} · {orientationBreakdown.p2PoolCount} dans le pool P2
+                            </div>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <button
+                                type="button"
+                                onClick={() => handleOrientationSelect("CLASSIQUE")}
+                                className={`text-left p-4 rounded-xl border-2 transition-all cursor-pointer ${
+                                    draft.orientation === "CLASSIQUE"
+                                        ? "border-primary bg-primary/10 shadow-sm"
+                                        : "border-border hover:border-primary/40 bg-muted/20"
+                                }`}
+                            >
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <span className="font-semibold flex items-center gap-2 text-sm">
+                                        <Compass className="h-4 w-4 text-primary"/>
+                                        Parcours Classique
+                                    </span>
+                                    {draft.orientation === "CLASSIQUE" && (
+                                        <Badge className="text-[10px]">Sélectionné</Badge>
+                                    )}
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                    Départ en mobilité de groupe au Semestre 5 parmi les 10 destinations partenaires.
+                                </p>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => handleOrientationSelect("APPRENTISSAGE")}
+                                className={`text-left p-4 rounded-xl border-2 transition-all cursor-pointer ${
+                                    draft.orientation === "APPRENTISSAGE"
+                                        ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
+                                        : "border-border hover:border-emerald-500/40 bg-muted/20"
+                                }`}
+                            >
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <span className="font-semibold flex items-center gap-2 text-sm">
+                                        <Briefcase className="h-4 w-4 text-emerald-500"/>
+                                        Apprentissage (FISA)
+                                    </span>
+                                    {draft.orientation === "APPRENTISSAGE" && (
+                                        <Badge className="bg-emerald-600 text-[10px]">Sélectionné</Badge>
+                                    )}
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                    Cycle ingénieur en alternance : hors classement S5, mobilité de 3 mois min. avec l&apos;entreprise.
+                                </p>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => handleOrientationSelect("UNDECIDED")}
+                                className={`text-left p-4 rounded-xl border-2 transition-all cursor-pointer ${
+                                    draft.orientation === "UNDECIDED"
+                                        ? "border-amber-500 bg-amber-500/10 shadow-sm"
+                                        : "border-border hover:border-amber-500/40 bg-muted/20"
+                                }`}
+                            >
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <span className="font-semibold flex items-center gap-2 text-sm">
+                                        <HelpCircle className="h-4 w-4 text-amber-500"/>
+                                        Pas encore décidé
+                                    </span>
+                                    {draft.orientation === "UNDECIDED" && (
+                                        <Badge className="bg-amber-600 text-[10px]">Sélectionné</Badge>
+                                    )}
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                    Tu peux quand même simuler tes vœux librement sans entrer dans le pool officiel.
+                                </p>
+                            </button>
+                        </div>
+
+                        {orientationBreakdown.total > 0 && (
+                            <div className="space-y-1.5">
+                                <div className="h-2.5 w-full rounded-full bg-muted overflow-hidden flex">
+                                    <div className="bg-primary h-full" style={{width: `${pctClassique}%`}}/>
+                                    <div className="bg-emerald-500 h-full" style={{width: `${pctApprentissage}%`}}/>
+                                    <div className="bg-amber-500 h-full" style={{width: `${pctUndecided}%`}}/>
+                                </div>
+                                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                                    <span className="flex items-center gap-1.5">
+                                        <span className="h-2 w-2 rounded-full bg-primary"/>
+                                        Classique : <strong className="text-foreground">{pctClassique}%</strong> ({orientationBreakdown.classique})
+                                    </span>
+                                    <span className="flex items-center gap-1.5">
+                                        <span className="h-2 w-2 rounded-full bg-emerald-500"/>
+                                        Apprentissage : <strong className="text-foreground">{pctApprentissage}%</strong> ({orientationBreakdown.apprentissage})
+                                    </span>
+                                    <span className="flex items-center gap-1.5">
+                                        <span className="h-2 w-2 rounded-full bg-amber-500"/>
+                                        Indécis : <strong className="text-foreground">{pctUndecided}%</strong> ({orientationBreakdown.undecided})
+                                    </span>
+                                </div>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* FISA Info Banner when Apprentissage is selected */}
+                {draft.orientation === "APPRENTISSAGE" && (
+                    <Card className="border-emerald-500/40 bg-emerald-500/5">
+                        <CardContent className="p-4 md:p-5 flex items-start gap-3">
+                            <Briefcase className="h-5 w-5 text-emerald-500 shrink-0 mt-0.5"/>
+                            <div className="space-y-1 text-sm">
+                                <p className="font-semibold">Mobilité en filière Apprentissage (FISA)</p>
+                                <p className="text-muted-foreground text-xs md:text-sm">
+                                    En apprentissage, tu ne participes pas au classement des groupes de mobilité S5. Ta mobilité internationale dure au minimum <strong>3 mois</strong> et se construit directement avec ton entreprise d&apos;accueil (mission en filiale à l&apos;étranger, stage de recherche, échange ou summer school). Tu peux tout de même consulter les destinations et statistiques ci-dessous.
+                                </p>
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {/* Main Tabs */}
+                <Tabs defaultValue={draft.orientation === "APPRENTISSAGE" ? "destinations" : "simulator"} className="space-y-4">
+                    <TabsList className="grid w-full grid-cols-3">
+                        <TabsTrigger value="simulator" className="text-xs md:text-sm cursor-pointer">
+                            Mes Vœux &amp; Simulateur
+                        </TabsTrigger>
+                        <TabsTrigger value="destinations" className="text-xs md:text-sm cursor-pointer">
+                            Les {destinations.length} Destinations
+                        </TabsTrigger>
+                        <TabsTrigger value="demand" className="text-xs md:text-sm cursor-pointer">
+                            Demande &amp; Stats Live
+                        </TabsTrigger>
+                    </TabsList>
+
+                    {/* TAB 1: SIMULATOR & WISHES */}
+                    <TabsContent value="simulator" className="space-y-4">
+                        {/* KPI Summary Strip */}
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                            <Card className="bg-linear-to-br from-primary/10 to-primary/5">
+                                <CardContent className="p-4">
+                                    <div className="text-xs text-muted-foreground flex items-center justify-between">
+                                        <span>Score académique</span>
+                                        <Badge variant="outline" className="text-[10px]">
+                                            {liveEval.usedSemesters.length > 0
+                                                ? liveEval.usedSemesters.join("+")
+                                                : draft.entryTrack}
+                                        </Badge>
+                                    </div>
+                                    <div className="text-2xl font-bold mt-1 tabular-nums">
+                                        {liveEval.academicScore !== null
+                                            ? `${liveEval.academicScore.toFixed(2)}/20`
+                                            : "–"}
+                                    </div>
+                                    <div className="text-[11px] text-muted-foreground mt-0.5">
+                                        Formule {draft.entryTrack === "P1" ? "(S1+S2+S3)/3" : draft.entryTrack === "P1D" ? "(S2+S3)/2" : "S3"}
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card>
+                                <CardContent className="p-4">
+                                    <div className="text-xs text-muted-foreground">Rang estimé (Promo ~{liveEval.estimatedPromoSize})</div>
+                                    <div className="text-2xl font-bold mt-1 tabular-nums text-indigo-500">
+                                        {liveEval.estimatedPromoRank !== null
+                                            ? `#${liveEval.estimatedPromoRank}/${liveEval.estimatedPromoSize}`
+                                            : "–"}
+                                    </div>
+                                    <div className="text-[11px] text-muted-foreground mt-0.5">
+                                        {liveEval.estimatedTopPercent !== null
+                                            ? `Top ${liveEval.estimatedTopPercent}% (calibration 2029)`
+                                            : "Renseigne tes moyennes"}
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card>
+                                <CardContent className="p-4">
+                                    <div className="text-xs text-muted-foreground">Meilleur vœu probable</div>
+                                    <div className="text-lg font-bold mt-1 truncate">
+                                        {predictedBestDest
+                                            ? `${predictedBestDest.flag} ${predictedBestDest.city}`
+                                            : "–"}
+                                    </div>
+                                    <div className="text-[11px] text-muted-foreground mt-0.5">
+                                        {predictedBestDest && liveEval.predictedBestWishIndex !== null
+                                            ? `Vœu #${liveEval.predictedBestWishIndex + 1} · ${liveEval.destinations[predictedBestDest.slug]?.probability.percent ?? 0}% estimé`
+                                            : "Ajoute des vœux ci-dessous"}
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card>
+                                <CardContent className="p-4">
+                                    <div className="text-xs text-muted-foreground">Simulation Pool P2 Live</div>
+                                    <div className="text-lg font-bold mt-1 truncate text-emerald-600 dark:text-emerald-400">
+                                        {liveAssignedDest
+                                            ? `${liveAssignedDest.flag} ${liveAssignedDest.city}`
+                                            : autoAverages.isP2
+                                                ? "En attente"
+                                                : "Mode projection"}
+                                    </div>
+                                    <div className="text-[11px] text-muted-foreground mt-0.5">
+                                        {liveEval.livePoolRank !== null
+                                            ? `Rang #${liveEval.livePoolRank}/${liveEval.livePoolSize} inscrits P2`
+                                            : `${liveEval.livePoolSize} étudiant${liveEval.livePoolSize > 1 ? "s" : ""} dans le pool P2`}
+                                    </div>
+                                </CardContent>
+                            </Card>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                            {/* Left Column: Profile & Simulation Inputs */}
+                            <div className="lg:col-span-4 space-y-4">
+                                <Card>
+                                    <CardHeader className="pb-3">
+                                        <CardTitle className="text-base flex items-center gap-2">
+                                            <GraduationCap className="h-4 w-4 text-primary"/>
+                                            Parcours &amp; Moyennes
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            Pré-rempli depuis tes notes MyEFREI Grades. Modifie une moyenne pour simuler !
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent className="space-y-3">
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs">Parcours d&apos;entrée</Label>
+                                            <Select
+                                                value={draft.entryTrack}
+                                                onValueChange={(v) =>
+                                                    updateDraft((prev) => ({...prev, entryTrack: v as MobilityEntryTrack}))
+                                                }
+                                            >
+                                                <SelectTrigger className="cursor-pointer">
+                                                    <SelectValue/>
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="P1">P1 Classique — (S1 + S2 + S3) / 3</SelectItem>
+                                                    <SelectItem value="P1D">P1D Rentrée décalée — (S2 + S3) / 2</SelectItem>
+                                                    <SelectItem value="P2_NEW">P2-New Admission parallèle — S3 seul</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {draft.entryTrack === "P1" && (
+                                                <div className="space-y-1">
+                                                    <Label className="text-xs">Moy. S1</Label>
+                                                    <Input
+                                                        type="number"
+                                                        step="0.01"
+                                                        min="0"
+                                                        max="20"
+                                                        placeholder={autoAverages.s1 !== null ? autoAverages.s1.toFixed(2) : "Ex: 13.5"}
+                                                        value={draft.customAverages.s1 ?? ""}
+                                                        onChange={(e) => {
+                                                            const val = e.target.value === "" ? null : Number(e.target.value);
+                                                            updateDraft((prev) => ({
+                                                                ...prev,
+                                                                customAverages: {...prev.customAverages, s1: val},
+                                                            }));
+                                                        }}
+                                                    />
+                                                </div>
+                                            )}
+
+                                            {(draft.entryTrack === "P1" || draft.entryTrack === "P1D") && (
+                                                <div className="space-y-1">
+                                                    <Label className="text-xs">Moy. S2</Label>
+                                                    <Input
+                                                        type="number"
+                                                        step="0.01"
+                                                        min="0"
+                                                        max="20"
+                                                        placeholder={autoAverages.s2 !== null ? autoAverages.s2.toFixed(2) : "Ex: 13.2"}
+                                                        value={draft.customAverages.s2 ?? ""}
+                                                        onChange={(e) => {
+                                                            const val = e.target.value === "" ? null : Number(e.target.value);
+                                                            updateDraft((prev) => ({
+                                                                ...prev,
+                                                                customAverages: {...prev.customAverages, s2: val},
+                                                            }));
+                                                        }}
+                                                    />
+                                                </div>
+                                            )}
+
+                                            <div className="space-y-1">
+                                                <Label className="text-xs">Moy. S3</Label>
+                                                <Input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    max="20"
+                                                    placeholder={autoAverages.s3 !== null ? autoAverages.s3.toFixed(2) : "Simuler"}
+                                                    value={draft.customAverages.s3 ?? ""}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value === "" ? null : Number(e.target.value);
+                                                        updateDraft((prev) => ({
+                                                            ...prev,
+                                                            customAverages: {...prev.customAverages, s3: val},
+                                                        }));
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        {(draft.customAverages.s1 !== null ||
+                                            draft.customAverages.s2 !== null ||
+                                            draft.customAverages.s3 !== null) && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                className="h-7 text-xs w-full cursor-pointer"
+                                                onClick={() =>
+                                                    updateDraft((prev) => ({
+                                                        ...prev,
+                                                        customAverages: {s1: null, s2: null, s3: null},
+                                                    }))
+                                                }
+                                            >
+                                                Réutiliser mes moyennes automatiques
+                                            </Button>
+                                        )}
+                                    </CardContent>
+                                </Card>
+
+                                <Card>
+                                    <CardHeader className="pb-3">
+                                        <CardTitle className="text-base flex items-center gap-2">
+                                            <ShieldAlert className="h-4 w-4 text-primary"/>
+                                            Critères &amp; Éligibilité Visa
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            Vérifie automatiquement les conditions éliminatoires des destinations.
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent className="space-y-3">
+                                        <div className="flex items-center justify-between">
+                                            <Label htmlFor="passport-switch" className="text-xs">
+                                                Passeport valide
+                                            </Label>
+                                            <Switch
+                                                id="passport-switch"
+                                                checked={draft.hasValidPassport}
+                                                onCheckedChange={(checked) =>
+                                                    updateDraft((prev) => ({...prev, hasValidPassport: checked}))
+                                                }
+                                            />
+                                        </div>
+
+                                        {draft.hasValidPassport && (
+                                            <div className="space-y-1">
+                                                <Label className="text-xs">Date d&apos;expiration du passeport</Label>
+                                                <Input
+                                                    type="date"
+                                                    value={draft.passportExpiry ?? ""}
+                                                    onChange={(e) =>
+                                                        updateDraft((prev) => ({
+                                                            ...prev,
+                                                            passportExpiry: e.target.value || null,
+                                                        }))
+                                                    }
+                                                />
+                                            </div>
+                                        )}
+
+                                        <div className="space-y-1">
+                                            <Label className="text-xs">Capacité / justificatif financier (€)</Label>
+                                            <Input
+                                                type="number"
+                                                step="500"
+                                                min="0"
+                                                placeholder="Ex: 6000 ou 17000 (laisser vide = non vérifié)"
+                                                value={draft.financialCapacityEur ?? ""}
+                                                onChange={(e) =>
+                                                    updateDraft((prev) => ({
+                                                        ...prev,
+                                                        financialCapacityEur:
+                                                            e.target.value === "" ? null : Number(e.target.value),
+                                                    }))
+                                                }
+                                            />
+                                        </div>
+
+                                        <div className="flex items-center justify-between">
+                                            <Label htmlFor="medical-switch" className="text-xs">
+                                                Visite médicale OK (Chine, Malaisie, Af. du Sud)
+                                            </Label>
+                                            <Switch
+                                                id="medical-switch"
+                                                checked={draft.medicalOk}
+                                                onCheckedChange={(checked) =>
+                                                    updateDraft((prev) => ({...prev, medicalOk: checked}))
+                                                }
+                                            />
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <div className="space-y-1">
+                                                <Label className="text-xs">Test d&apos;anglais</Label>
+                                                <Select
+                                                    value={draft.englishTest}
+                                                    onValueChange={(v) =>
+                                                        updateDraft((prev) => ({
+                                                            ...prev,
+                                                            englishTest: v as MobilityProfile["englishTest"],
+                                                        }))
+                                                    }
+                                                >
+                                                    <SelectTrigger className="cursor-pointer">
+                                                        <SelectValue/>
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="NONE">Aucun encore</SelectItem>
+                                                        <SelectItem value="TOEIC">TOEIC</SelectItem>
+                                                        <SelectItem value="IELTS">IELTS</SelectItem>
+                                                        <SelectItem value="TOEFL">TOEFL</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                            <div className="space-y-1">
+                                                <Label className="text-xs">Score</Label>
+                                                <Input
+                                                    type="number"
+                                                    step="0.5"
+                                                    min="0"
+                                                    disabled={draft.englishTest === "NONE"}
+                                                    placeholder={draft.englishTest === "IELTS" ? "6.5" : "785"}
+                                                    value={draft.englishScore ?? ""}
+                                                    onChange={(e) =>
+                                                        updateDraft((prev) => ({
+                                                            ...prev,
+                                                            englishScore: e.target.value === "" ? null : Number(e.target.value),
+                                                        }))
+                                                    }
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-xs">Absences non excusées (ex-æquo)</Label>
+                                            <Input
+                                                type="number"
+                                                min="0"
+                                                value={draft.unexcusedAbsences}
+                                                onChange={(e) =>
+                                                    updateDraft((prev) => ({
+                                                        ...prev,
+                                                        unexcusedAbsences: Math.max(0, Number(e.target.value) || 0),
+                                                    }))
+                                                }
+                                            />
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            </div>
+
+                            {/* Right Column: Ordered Wish List */}
+                            <div className="lg:col-span-8 space-y-4">
+                                <Card>
+                                    <CardHeader className="pb-3">
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                            <div>
+                                                <CardTitle className="text-base flex items-center gap-2">
+                                                    <Sparkles className="h-4 w-4 text-primary"/>
+                                                    Ma liste de vœux classée
+                                                    <Badge variant={draft.wishes.length >= 8 ? "default" : "secondary"}>
+                                                        {draft.wishes.length} / 8+ requis
+                                                    </Badge>
+                                                </CardTitle>
+                                                <CardDescription className="text-xs mt-0.5">
+                                                    Le jury applique la règle « au meilleur, son meilleur choix » sur au moins 8 destinations distinctes.
+                                                </CardDescription>
+                                            </div>
+                                            {draft.wishes.length === 0 && (
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="text-xs cursor-pointer"
+                                                    onClick={autoFillWishes}
+                                                >
+                                                    Pré-remplir 8 vœux
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </CardHeader>
+                                    <CardContent className="space-y-2.5">
+                                        {draft.wishes.length === 0 ? (
+                                            <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                                                Aucun vœu sélectionné. Ajoute tes destinations préférées ci-dessous dans l&apos;ordre !
+                                            </div>
+                                        ) : (
+                                            draft.wishes.map((slug, idx) => {
+                                                const dest = destBySlug.get(slug);
+                                                if (!dest) return null;
+                                                const ev = liveEval.destinations[slug];
+                                                const stats = liveStats[slug];
+                                                const probStyle = ev
+                                                    ? PROBABILITY_BADGE[ev.probability.level]
+                                                    : PROBABILITY_BADGE.moyenne;
+                                                const isPredicted = liveEval.predictedBestSlug === slug;
+
+                                                return (
+                                                    <div
+                                                        key={slug}
+                                                        className={`p-3 rounded-lg border transition-colors ${
+                                                            ev?.eligibility.status === "ineligible"
+                                                                ? "border-destructive/40 bg-destructive/5"
+                                                                : isPredicted
+                                                                    ? "border-primary/50 bg-primary/5"
+                                                                    : "border-border bg-muted/20"
+                                                        }`}
+                                                    >
+                                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                                            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                                                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary font-bold text-xs">
+                                                                    #{idx + 1}
+                                                                </span>
+                                                                <div className="min-w-0">
+                                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                                        <span className="font-semibold text-sm">
+                                                                            {dest.flag} {dest.country} — {dest.city}
+                                                                        </span>
+                                                                        {dest.additionalCostEur > 0 && (
+                                                                            <Badge variant="outline" className="text-[10px]">
+                                                                                +{dest.additionalCostEur.toLocaleString("fr-FR")} €
+                                                                            </Badge>
+                                                                        )}
+                                                                        {isPredicted && (
+                                                                            <Badge className="text-[10px]">
+                                                                                Affectation probable
+                                                                            </Badge>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="text-[11px] text-muted-foreground flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                                                                        <span>Moy. 2029 : <strong>{dest.refAverage2029.toFixed(2)}</strong></span>
+                                                                        <span>Places : {dest.quotaMin}–{dest.quotaMax}</span>
+                                                                        {stats && (
+                                                                            <span>
+                                                                                Live : {stats.firstChoiceCount} vœu{stats.firstChoiceCount > 1 ? "x" : ""} #1
+                                                                                {stats.userQueueRank ? ` · Ton rang file : #${stats.userQueueRank}` : ""}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                                                                {ev && (
+                                                                    <Badge variant="secondary" className={`text-xs tabular-nums ${probStyle.className}`}>
+                                                                        {probStyle.label}
+                                                                        {ev.probability.level !== "ineligible" && ` (${ev.probability.percent}%)`}
+                                                                    </Badge>
+                                                                )}
+
+                                                                <div className="flex items-center gap-1">
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        className="h-7 w-7 cursor-pointer"
+                                                                        disabled={idx === 0}
+                                                                        onClick={() => moveWish(idx, -1)}
+                                                                        title="Monter"
+                                                                    >
+                                                                        <ArrowUp className="h-3.5 w-3.5"/>
+                                                                    </Button>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        className="h-7 w-7 cursor-pointer"
+                                                                        disabled={idx === draft.wishes.length - 1}
+                                                                        onClick={() => moveWish(idx, 1)}
+                                                                        title="Descendre"
+                                                                    >
+                                                                        <ArrowDown className="h-3.5 w-3.5"/>
+                                                                    </Button>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        className="h-7 w-7 text-muted-foreground hover:text-destructive cursor-pointer"
+                                                                        onClick={() => removeWish(slug)}
+                                                                        title="Retirer"
+                                                                    >
+                                                                        <Trash2 className="h-3.5 w-3.5"/>
+                                                                    </Button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {ev && ev.eligibility.reasons.length > 0 && (
+                                                            <div className="mt-2 pt-2 border-t border-border/50 flex flex-wrap gap-2 text-[11px]">
+                                                                {ev.eligibility.reasons.map((reason, rIdx) => (
+                                                                    <span
+                                                                        key={rIdx}
+                                                                        className={`flex items-center gap-1 ${
+                                                                            ev.eligibility.status === "ineligible"
+                                                                                ? "text-destructive"
+                                                                                : "text-amber-600 dark:text-amber-400"
+                                                                        }`}
+                                                                    >
+                                                                        {ev.eligibility.status === "ineligible" ? (
+                                                                            <XCircle className="h-3 w-3 shrink-0"/>
+                                                                        ) : (
+                                                                            <AlertTriangle className="h-3 w-3 shrink-0"/>
+                                                                        )}
+                                                                        {reason}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+
+                                        {/* Add remaining destinations */}
+                                        {remainingDestinations.length > 0 && (
+                                            <div className="pt-3 border-t border-border/60 space-y-2">
+                                                <p className="text-xs font-medium text-muted-foreground">
+                                                    Ajouter une destination à ta liste :
+                                                </p>
+                                                <div className="flex flex-wrap gap-2">
+                                                    {remainingDestinations.map((dest) => {
+                                                        const ev = liveEval.destinations[dest.slug];
+                                                        return (
+                                                            <Button
+                                                                key={dest.slug}
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                className="h-8 text-xs gap-1.5 cursor-pointer"
+                                                                onClick={() => addWish(dest.slug)}
+                                                            >
+                                                                <Plus className="h-3.5 w-3.5"/>
+                                                                {dest.flag} {dest.city}
+                                                                {ev && ev.eligibility.status === "ineligible" && (
+                                                                    <XCircle className="h-3 w-3 text-destructive"/>
+                                                                )}
+                                                            </Button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </CardContent>
+                                </Card>
+
+                                <div className="rounded-lg bg-muted/40 border border-border/60 p-3 text-xs text-muted-foreground flex items-start gap-2">
+                                    <Info className="h-4 w-4 shrink-0 mt-0.5 text-primary"/>
+                                    <span>
+                                        <strong>Note Promo 2026-2027 :</strong> Suite à la fermeture de Toronto (~40 places en 2029), la concurrence se reporte en partie sur <strong>Montréal, Budapest, Cracovie et Manipal</strong>. Les probabilités intègrent déjà cet effet de report.
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </TabsContent>
+
+                    {/* TAB 2: DESTINATIONS CATALOG */}
+                    <TabsContent value="destinations" className="space-y-4">
+                        <div className="flex flex-wrap items-center gap-2">
+                            {REGIONS.map((region) => (
+                                <Button
+                                    key={region}
+                                    type="button"
+                                    size="sm"
+                                    variant={regionFilter === region ? "default" : "outline"}
+                                    className="h-8 text-xs cursor-pointer"
+                                    onClick={() => setRegionFilter(region)}
+                                >
+                                    {region}
+                                </Button>
+                            ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {filteredDestinations.map((dest) => {
+                                const ev = liveEval.destinations[dest.slug];
+                                const stats = liveStats[dest.slug];
+                                const sel = SELECTIVITY_BADGE[dest.selectivity];
+                                const prob = ev ? PROBABILITY_BADGE[ev.probability.level] : PROBABILITY_BADGE.moyenne;
+                                const wishIdx = draft.wishes.indexOf(dest.slug);
+
+                                return (
+                                    <Card key={dest.slug} className={!dest.isOpen ? "opacity-60" : ""}>
+                                        <CardHeader className="pb-2">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div>
+                                                    <CardTitle className="text-base flex items-center gap-2">
+                                                        <span>{dest.flag}</span>
+                                                        <span>{dest.country} — {dest.city}</span>
+                                                    </CardTitle>
+                                                    <CardDescription className="text-xs mt-0.5">
+                                                        {dest.universityName} · {dest.region}
+                                                    </CardDescription>
+                                                </div>
+                                                <Badge variant="outline" className={`text-[11px] shrink-0 ${sel.className}`}>
+                                                    Sélectivité {sel.label}
+                                                </Badge>
+                                            </div>
+                                        </CardHeader>
+                                        <CardContent className="space-y-3 text-xs">
+                                            <div className="grid grid-cols-3 gap-2 text-center">
+                                                <div className="p-2 rounded-lg bg-muted/50">
+                                                    <div className="text-[10px] text-muted-foreground">Moy. ref 2029</div>
+                                                    <div className="font-bold text-sm tabular-nums">{dest.refAverage2029.toFixed(2)}</div>
+                                                </div>
+                                                <div className="p-2 rounded-lg bg-muted/50">
+                                                    <div className="text-[10px] text-muted-foreground">Places (est.)</div>
+                                                    <div className="font-bold text-sm tabular-nums">{dest.quotaMin}–{dest.quotaMax}</div>
+                                                </div>
+                                                <div className="p-2 rounded-lg bg-muted/50">
+                                                    <div className="text-[10px] text-muted-foreground">Surcoût</div>
+                                                    <div className="font-bold text-sm tabular-nums">
+                                                        {dest.additionalCostEur > 0 ? `+${dest.additionalCostEur.toLocaleString("fr-FR")} €` : "0 €"}
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="space-y-1 text-muted-foreground">
+                                                <div className="flex justify-between gap-2">
+                                                    <span>Passeport min. :</span>
+                                                    <strong className="text-foreground">
+                                                        {formatDateFr(dest.minPassportExpiry)} {dest.isEU ? "(UE)" : ""}
+                                                    </strong>
+                                                </div>
+                                                <div className="flex justify-between gap-2">
+                                                    <span>Justificatif financier :</span>
+                                                    <strong className="text-foreground text-right">{dest.financialProofNote}</strong>
+                                                </div>
+                                                <div className="flex justify-between gap-2">
+                                                    <span>Visite médicale :</span>
+                                                    <strong className={dest.medicalExamRequired ? "text-amber-600 dark:text-amber-400" : "text-foreground"}>
+                                                        {dest.medicalExamRequired ? "Oui (éliminatoire)" : "Non"}
+                                                    </strong>
+                                                </div>
+                                                {dest.englishRequirement && (
+                                                    <div className="flex justify-between gap-2">
+                                                        <span>Anglais :</span>
+                                                        <strong className="text-foreground text-right">{dest.englishRequirement}</strong>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <p className="text-[11px] text-muted-foreground bg-muted/40 rounded-md px-2.5 py-1.5">
+                                                {dest.refNotes}
+                                            </p>
+
+                                            <div className="flex items-center justify-between pt-1 border-t border-border/60 gap-2">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {ev && (
+                                                        <Badge variant="secondary" className={`text-[11px] ${prob.className}`}>
+                                                            Chances : {prob.label}
+                                                            {ev.probability.level !== "ineligible" && ` (${ev.probability.percent}%)`}
+                                                        </Badge>
+                                                    )}
+                                                    {stats && (
+                                                        <span className="text-[11px] text-muted-foreground">
+                                                            {stats.firstChoiceCount} vœu{stats.firstChoiceCount > 1 ? "x" : ""} #1
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                {wishIdx !== -1 ? (
+                                                    <Badge variant="outline" className="text-xs">
+                                                        Vœu #{wishIdx + 1}
+                                                    </Badge>
+                                                ) : (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={!dest.isOpen}
+                                                        className="h-7 text-xs gap-1 cursor-pointer"
+                                                        onClick={() => addWish(dest.slug)}
+                                                    >
+                                                        <Plus className="h-3.5 w-3.5"/>
+                                                        Ajouter
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                );
+                            })}
+                        </div>
+                    </TabsContent>
+
+                    {/* TAB 3: LIVE DEMAND & STATS */}
+                    <TabsContent value="demand" className="space-y-4">
+                        <MobilityDemandChart destinations={destinations} liveStats={liveStats}/>
+
+                        <Card>
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Tableau récapitulatif anonyme</CardTitle>
+                                <CardDescription className="text-xs">
+                                    Comparaison des références Promo 2029 et de la demande actuelle sur la plateforme ({orientationBreakdown.p2PoolCount} étudiants P2 classés)
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead>
+                                        <tr className="border-b text-muted-foreground text-left">
+                                            <th className="py-2 pr-3">Destination</th>
+                                            <th className="py-2 px-2 text-right">Places</th>
+                                            <th className="py-2 px-2 text-right">Moy. 2029</th>
+                                            <th className="py-2 px-2 text-right">Vœux #1</th>
+                                            <th className="py-2 px-2 text-right">Top 3</th>
+                                            <th className="py-2 px-2 text-right">Total vœux</th>
+                                            <th className="py-2 pl-2 text-right">Moy. candidats</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-border/50 tabular-nums">
+                                        {destinations.map((dest) => {
+                                            const stats = liveStats[dest.slug];
+                                            return (
+                                                <tr key={dest.slug} className="hover:bg-muted/30">
+                                                    <td className="py-2 pr-3 font-medium whitespace-nowrap">
+                                                        {dest.flag} {dest.country} ({dest.city})
+                                                    </td>
+                                                    <td className="py-2 px-2 text-right">{dest.quotaMin}–{dest.quotaMax}</td>
+                                                    <td className="py-2 px-2 text-right font-semibold">{dest.refAverage2029.toFixed(2)}</td>
+                                                    <td className="py-2 px-2 text-right font-bold text-indigo-500">
+                                                        {stats?.firstChoiceCount ?? 0}
+                                                    </td>
+                                                    <td className="py-2 px-2 text-right">{stats?.top3Count ?? 0}</td>
+                                                    <td className="py-2 px-2 text-right">{stats?.totalWishCount ?? 0}</td>
+                                                    <td className="py-2 pl-2 text-right">
+                                                        {stats?.avgApplicantScore !== null && stats?.avgApplicantScore !== undefined
+                                                            ? stats.avgApplicantScore.toFixed(2)
+                                                            : "–"}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+                </Tabs>
+            </div>
+        </div>
+    );
+}

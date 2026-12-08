@@ -20,7 +20,7 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import {Button} from "@/components/ui/button";
-import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, Users, History, Trophy} from "lucide-react";
+import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, Users, History, Trophy, Globe} from "lucide-react";
 import {useIsAdmin} from "@lib/hooks/useIsAdmin";
 
 interface UserProfile {
@@ -79,6 +79,7 @@ function Navbar() {
         {href: "/", label: "Accueil", icon: Home},
         {href: "/grades", label: "Notes", icon: FileText},
         {href: "/statistics", label: "Statistiques", icon: BarChart3},
+        {href: "/mobility", label: "Mobilité", icon: Globe},
     ];
 
     return (
@@ -214,6 +215,14 @@ function Navbar() {
                                                         <Trophy className="h-5 w-5"/>
                                                         Classements officiels
                                                     </Link>
+                                                    <Link
+                                                        href="/admin/mobility"
+                                                        onClick={() => setIsOpen(false)}
+                                                        className="flex items-center gap-3 text-base font-medium transition-colors text-primary hover:text-primary/80 p-2 rounded-md hover:bg-accent"
+                                                    >
+                                                        <Globe className="h-5 w-5"/>
+                                                        Mobilité (Quotas)
+                                                    </Link>
                                                     <div className="h-px bg-border my-2"/>
                                                 </Fragment>
                                             )}
@@ -318,6 +327,12 @@ function Navbar() {
                                                 <Link href="/admin/official-rankings" className="flex items-center gap-2">
                                                     <Trophy className="h-4 w-4"/>
                                                     Classements officiels
+                                                </Link>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem asChild className="cursor-pointer">
+                                                <Link href="/admin/mobility" className="flex items-center gap-2">
+                                                    <Globe className="h-4 w-4"/>
+                                                    Mobilité (Quotas)
                                                 </Link>
                                             </DropdownMenuItem>
                                             <DropdownMenuSeparator/>
