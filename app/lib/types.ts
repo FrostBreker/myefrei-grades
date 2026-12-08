@@ -16,6 +16,7 @@ export interface FetchStatisticsUserOPTS {
     semester: number;
     academicYear: string;
     userId: ObjectId;
+    includeLeaderboards?: boolean;
 }
 
 // Data needed to construct user group stats
@@ -26,6 +27,7 @@ export interface UserGroupStatsOPTS {
     currentRankings: RankingDB;
     userId: ObjectId;
     hasBranch: boolean;
+    includeLeaderboards?: boolean;
 }
 
 // Data needed to construct the stats graph for a user, with the different levels (branch, group, spe, overall)

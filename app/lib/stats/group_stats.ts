@@ -1,9 +1,9 @@
 import {UserGroupGraphStatsOPTS, UserGroupStatsOPTS} from "@lib/types";
 import {GroupRankDB, NumberDeviations, PlottingData, Rank, RankingDB, UserGroupGraphData, UserGroupStats, UserRankDB} from "@lib/stats/types";
-import {getUserDisplayNameForRanking} from "@lib/user/checkIfUserShowInStats";
+import {getUserDisplayNamesForRanking} from "@lib/user/checkIfUserShowInStats";
 
 export async function CalculateUserGroupStats(fetchOpts: UserGroupStatsOPTS): Promise<UserGroupStats | null> {
-    const {groupName, type, previousRankings, currentRankings, userId, hasBranch} = fetchOpts;
+    const {groupName, type, previousRankings, currentRankings, userId, hasBranch, includeLeaderboards = true} = fetchOpts;
     if (!type || !currentRankings || !userId) {
         return null;
     }
@@ -88,8 +88,14 @@ export async function CalculateUserGroupStats(fetchOpts: UserGroupStatsOPTS): Pr
         raw: userPreviousRanking ? userPreviousRanking.rank - (userCurrentRanking?.rank ?? 0) : 0,
     };
     const numberOfStudents = currentStudentRankings ? currentStudentRankings.length : 0;
-    const studentRankings: Rank[] = currentStudentRankings ? await constructStudentsRank(currentStudentRankings, previousStudentRankings, type === "cursus") : [];
-    const groupRankings: Rank[] = currentGroupRankings ? await constructGroupRank(currentGroupRankings, previousGroupRankings ? previousGroupRankings : null) : [];
+    const studentRankings: Rank[] =
+        includeLeaderboards && currentStudentRankings
+            ? await constructStudentsRank(currentStudentRankings, previousStudentRankings, type === "cursus")
+            : [];
+    const groupRankings: Rank[] =
+        includeLeaderboards && currentGroupRankings
+            ? await constructGroupRank(currentGroupRankings, previousGroupRankings ? previousGroupRankings : null)
+            : [];
 
     return {
         groupName: hasBranch || (type === 'filiere' || type === 'cursus') ? (groupName ?? "") : extractUniqueGroupName(currentStudentRankings ?? []),
@@ -256,11 +262,25 @@ function calculateGroupRankings(groupRankings: GroupRankDB[]): GroupRankDB[] {
 // Construct the top 10 students in the group with their rank and average, and calculate the raw difference compared to previous rankings if available.
 async function constructStudentsRank(currentRankings: UserRankDB[], previousRankings: UserRankDB[] | null, isCursus: boolean): Promise<Rank[]> {
     const slicedCurrentRankings = currentRankings.slice(0, 10);
-    const ranks: Rank[] = [];
-    for (const ranking of slicedCurrentRankings) {
-        const previousRanking = previousRankings ? previousRankings.find(r => r.userId.toString() === ranking.userId.toString()) : null;
-        const displayName: string = await getUserDisplayNameForRanking(ranking.userId);
-        ranks.push({
+    if (slicedCurrentRankings.length === 0) {
+        return [];
+    }
+
+    const displayNameMap = await getUserDisplayNamesForRanking(
+        slicedCurrentRankings.map((r) => r.userId)
+    );
+    const previousRankMap = new Map<string, UserRankDB>();
+    if (previousRankings) {
+        for (const prev of previousRankings) {
+            previousRankMap.set(prev.userId.toString(), prev);
+        }
+    }
+
+    return slicedCurrentRankings.map((ranking) => {
+        const key = ranking.userId.toString();
+        const previousRanking = previousRankMap.get(key) ?? null;
+        const displayName = displayNameMap.get(key) ?? "John Doe";
+        return {
             rank: {
                 current: ranking.rank,
                 raw: previousRanking ? previousRanking.rank - ranking.rank : 0,
@@ -270,11 +290,9 @@ async function constructStudentsRank(currentRankings: UserRankDB[], previousRank
                 raw: previousRanking ? ranking.average - previousRanking.average : 0,
             },
             name: displayName + "/-/" + (isCursus ? ranking.group : (ranking.group !== "" && ranking.group ? ranking.group : ranking.spe)),
-            userId: ranking.userId.toString(),
-        });
-    }
-
-    return ranks;
+            userId: key,
+        };
+    });
 }
 
 // Construct the top 10 groups in the same branch or group with their rank and average, and calculate the raw difference compared to previous rankings if available.

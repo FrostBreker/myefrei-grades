@@ -35,13 +35,19 @@ interface GradesPageProps {
     initialProfile: AcademicProfile;
     initialSemesters: UserSemester[];
     initialRankingsByPath?: Record<string, StudentOfficialRankingView | null>;
+    initialBranchesByPath?: Record<string, string[]>;
     userEmail: string;
+}
+
+function getPathTemplateKey(cursus: string, filiere: string, groupe: string, academicYear: string): string {
+    return `${cursus}::${filiere}::${groupe}::${academicYear}`;
 }
 
 export default function GradesPage({
     initialProfile,
     initialSemesters,
     initialRankingsByPath = {},
+    initialBranchesByPath = {},
     userEmail
 }: GradesPageProps) {
     const [profile, setProfile] = useState<AcademicProfile>(initialProfile);
@@ -62,9 +68,27 @@ export default function GradesPage({
 
     const [editingSemester, setEditingSemester] = useState<UserSemester | null>(null);
 
-    // State for available branches and selected branch per semester
-    const [semesterBranches, setSemesterBranches] = useState<Record<string, string[]>>({});
-    const [selectedBranches, setSelectedBranches] = useState<Record<string, string>>({});
+    // State for available branches (cached by path key) and selected branch per semester
+    const [branchesByPath, setBranchesByPath] = useState<Record<string, string[]>>(initialBranchesByPath);
+    const [selectedBranches, setSelectedBranches] = useState<Record<string, string>>(() => {
+        const initial: Record<string, string> = {};
+        for (const sem of initialSemesters) {
+            initial[sem._id] = sem.branch || "";
+        }
+        return initial;
+    });
+
+    const semesterBranches = useMemo(() => {
+        const map: Record<string, string[]> = {};
+        for (const sem of semesters) {
+            const key = getPathTemplateKey(sem.cursus, sem.filiere, sem.groupe, sem.academicYear);
+            const branches = branchesByPath[key];
+            if (branches && branches.length > 0) {
+                map[sem._id] = branches;
+            }
+        }
+        return map;
+    }, [semesters, branchesByPath]);
 
     // Refresh profile, semesters, and official rankings after mutations
     const refreshData = async () => {
@@ -144,38 +168,62 @@ export default function GradesPage({
         };
     });
 
-    // Fetch branches for each semester when semesters change
+    // Only fetch branches for newly added paths that aren't already in branchesByPath (deduplicated & in parallel)
     useEffect(() => {
-        const fetchBranches = async () => {
-            const newSemesterBranches: Record<string, string[]> = {};
-            const newSelectedBranches: Record<string, string> = {};
-            for (const sem of semesters) {
-                if (!sem) continue;
-                try {
-                    const res = await fetch(
-                        `/api/grades/year-template-by-path?cursus=${sem.cursus}&filiere=${sem.filiere}&groupe=${sem.groupe}&academicYear=${sem.academicYear}`
-                    );
-                    if (res.ok) {
-                        const data = await res.json();
-                        if (
-                            data.success &&
-                            data.template &&
-                            Array.isArray(data.template.branches) &&
-                            data.template.branches.length > 0
-                        ) {
-                            newSemesterBranches[sem._id] = data.template.branches;
-                            newSelectedBranches[sem._id] = sem.branch || "";
-                        }
-                    }
-                } catch {
-                    // ignore
-                }
+        const missingPaths = new Map<string, { cursus: string; filiere: string; groupe: string; academicYear: string }>();
+        for (const sem of semesters) {
+            if (!sem) continue;
+            const key = getPathTemplateKey(sem.cursus, sem.filiere, sem.groupe, sem.academicYear);
+            if (!(key in branchesByPath) && !missingPaths.has(key)) {
+                missingPaths.set(key, {
+                    cursus: sem.cursus,
+                    filiere: sem.filiere,
+                    groupe: sem.groupe,
+                    academicYear: sem.academicYear,
+                });
             }
-            setSemesterBranches(newSemesterBranches);
-            setSelectedBranches(newSelectedBranches);
+        }
+
+        if (missingPaths.size === 0) return;
+
+        let cancelled = false;
+        const fetchMissingBranches = async () => {
+            const entries = await Promise.all(
+                Array.from(missingPaths.entries()).map(async ([key, p]) => {
+                    try {
+                        const res = await fetch(
+                            `/api/grades/year-template-by-path?cursus=${encodeURIComponent(p.cursus)}&filiere=${encodeURIComponent(p.filiere)}&groupe=${encodeURIComponent(p.groupe)}&academicYear=${encodeURIComponent(p.academicYear)}`
+                        );
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (data.success && data.template && Array.isArray(data.template.branches)) {
+                                return [key, data.template.branches as string[]] as const;
+                            }
+                        }
+                    } catch {
+                        // ignore
+                    }
+                    return [key, [] as string[]] as const;
+                })
+            );
+
+            if (!cancelled) {
+                setBranchesByPath((prev) => {
+                    const next = { ...prev };
+                    for (const [key, branches] of entries) {
+                        next[key] = branches;
+                    }
+                    return next;
+                });
+            }
         };
-        fetchBranches();
-    }, [semesters]);
+
+        void fetchMissingBranches();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [semesters, branchesByPath]);
 
     const handleBranchChange = async (semesterId: string, branch: string) => {
         setSelectedBranches((prev) => ({ ...prev, [semesterId]: branch }));

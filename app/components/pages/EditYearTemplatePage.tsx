@@ -47,6 +47,10 @@ interface EditYearTemplatePageProps {
     templateId: string;
 }
 
+function generateTempId(prefix: string): string {
+    return `${prefix}_${Date.now()}`;
+}
+
 export default function EditYearTemplatePage({templateId}: EditYearTemplatePageProps) {
     const router = useRouter();
     const [loading, setLoading] = useState(true);
@@ -73,47 +77,57 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
     const [newBranch, setNewBranch] = useState("");
 
     useEffect(() => {
-        loadTemplate();
-    }, [templateId]);
+        let cancelled = false;
+        const loadTemplate = async () => {
+            try {
+                const response = await fetch(`/api/admin/year-templates/${templateId}`);
+                const data = await response.json();
 
-    const loadTemplate = async () => {
-        try {
-            const response = await fetch(`/api/admin/year-templates/${templateId}`);
-            const data = await response.json();
+                if (cancelled) return;
 
-            if (data.success && data.template) {
-                setTemplate(data.template);
-                setCursus(data.template.cursus || "");
-                setFiliere(data.template.filiere || "");
-                setGroupe(data.template.groupe || "");
-                setAcademicYear(data.template.academicYear || "");
-                setBranches(data.template.branches || []);
+                if (data.success && data.template) {
+                    setTemplate(data.template);
+                    setCursus(data.template.cursus || "");
+                    setFiliere(data.template.filiere || "");
+                    setGroupe(data.template.groupe || "");
+                    setAcademicYear(data.template.academicYear || "");
+                    setBranches(data.template.branches || []);
 
-                // Check which semesters are defined
-                const s1 = data.template.semesters.find((s: SemesterData) => s.semester === 1);
-                const s2 = data.template.semesters.find((s: SemesterData) => s.semester === 2);
+                    // Check which semesters are defined
+                    const s1 = data.template.semesters.find((s: SemesterData) => s.semester === 1);
+                    const s2 = data.template.semesters.find((s: SemesterData) => s.semester === 2);
 
-                setDefineS1(!!s1);
-                setDefineS2(!!s2);
+                    setDefineS1(!!s1);
+                    setDefineS2(!!s2);
 
-                if (s1) setUesS1(s1.ues);
-                if (s2) setUesS2(s2.ues);
-            } else {
-                alert("Template non trouvé");
-                router.push("/admin/year-templates");
+                    if (s1) setUesS1(s1.ues);
+                    if (s2) setUesS2(s2.ues);
+                } else {
+                    alert("Template non trouvé");
+                    router.push("/admin/year-templates");
+                }
+            } catch (error) {
+                if (!cancelled) {
+                    console.error("Error loading template:", error);
+                    alert("Erreur lors du chargement du template");
+                }
+            } finally {
+                if (!cancelled) {
+                    setLoading(false);
+                }
             }
-        } catch (error) {
-            console.error("Error loading template:", error);
-            alert("Erreur lors du chargement du template");
-        } finally {
-            setLoading(false);
-        }
-    };
+        };
+
+        void loadTemplate();
+        return () => {
+            cancelled = true;
+        };
+    }, [templateId, router]);
 
     // UE Management for S1
     const addUES1 = () => {
         const newUE: UE = {
-            id: `UE_S1_${Date.now()}`,
+            id: generateTempId("UE_S1"),
             name: "",
             code: "",
             ects: 0,
@@ -137,7 +151,7 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
     // UE Management for S2
     const addUES2 = () => {
         const newUE: UE = {
-            id: `UE_S2_${Date.now()}`,
+            id: generateTempId("UE_S2"),
             name: "",
             code: "",
             ects: 0,
@@ -161,7 +175,7 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
     // Module Management
     const addModule = (semesterNum: 1 | 2, ueIndex: number) => {
         const newModule: ModuleType = {
-            id: `MOD_S${semesterNum}_${Date.now()}`,
+            id: generateTempId(`MOD_S${semesterNum}`),
             name: "",
             code: "",
             coefficient: 1,

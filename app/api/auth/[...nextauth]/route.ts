@@ -22,17 +22,17 @@ export const authOptions: AuthOptions = {
         strategy: "jwt",
     },
     callbacks: {
-        async signIn({ user, account, profile, email, credentials }) {
-            return true
+        async signIn() {
+            return true;
         },
-        async redirect({ url, baseUrl }) {
-            return baseUrl
+        async redirect({ baseUrl }) {
+            return baseUrl;
         },
-        async session({ session, user, token }) {
-            return session
+        async session({ session }) {
+            return session;
         },
-        async jwt({ token, user, account, profile, isNewUser }) {
-            return token
+        async jwt({ token }) {
+            return token;
         }
     },
 };

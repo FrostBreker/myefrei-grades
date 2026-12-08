@@ -21,10 +21,6 @@ export default function YearTemplatesListPage() {
     const [templates, setTemplates] = useState<AcademicYearTemplate[]>([]);
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
-        loadTemplates();
-    }, []);
-
     const loadTemplates = async () => {
         try {
             const response = await fetch("/api/admin/year-templates");
@@ -39,6 +35,30 @@ export default function YearTemplatesListPage() {
             setLoading(false);
         }
     };
+
+    useEffect(() => {
+        let cancelled = false;
+        const fetchInitialTemplates = async () => {
+            try {
+                const response = await fetch("/api/admin/year-templates");
+                const data = await response.json();
+
+                if (!cancelled && data.success) {
+                    setTemplates(data.templates);
+                }
+            } catch (error) {
+                console.error("Error loading templates:", error);
+            } finally {
+                if (!cancelled) {
+                    setLoading(false);
+                }
+            }
+        };
+        void fetchInitialTemplates();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const handleDeleteTemplate = async (templateId: string, name: string) => {
         if (!confirm(`Êtes-vous sûr de vouloir supprimer le template "${name}" ?\n\nCette action est irréversible.`)) {

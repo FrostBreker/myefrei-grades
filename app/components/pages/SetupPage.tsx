@@ -96,8 +96,7 @@ export default function SetupPage() {
     const [academicYear, setAcademicYear] = useState<string | null>(null);
     const [selectedBranch, setSelectedBranch] = useState<string>("");
 
-    // Steps completion
-    const [stepsCompleted, setStepsCompleted] = useState(0);
+    // Steps
     const [steps, setSteps] = useState([1, 2, 3, 4]);
 
     // Check if user already has an academic profile
@@ -152,67 +151,77 @@ export default function SetupPage() {
 
     // Load filieres when cursus changes
     useEffect(() => {
-        if (!cursus) {
-            setAvailableFilieres([]);
-            return;
-        }
-
+        let cancelled = false;
         const loadFilieres = async () => {
+            if (!cursus) {
+                setAvailableFilieres([]);
+                return;
+            }
             setLoadingFilieres(true);
             try {
                 const response = await fetch(`/api/grades/filieres?cursus=${cursus}`);
                 const data = await response.json();
-                if (data.success) {
+                if (!cancelled && data.success) {
                     setAvailableFilieres(data.filieres);
                 }
             } catch (error) {
                 console.error("Error loading filieres:", error);
             } finally {
-                setLoadingFilieres(false);
+                if (!cancelled) {
+                    setLoadingFilieres(false);
+                }
             }
         };
-        loadFilieres();
+        void loadFilieres();
+        return () => {
+            cancelled = true;
+        };
     }, [cursus]);
 
     // Load groupes when filiere changes
     useEffect(() => {
-        if (!cursus || !filiere) {
-            setAvailableGroupes([]);
-            return;
-        }
-
+        let cancelled = false;
         const loadGroupes = async () => {
+            if (!cursus || !filiere) {
+                setAvailableGroupes([]);
+                return;
+            }
             setLoadingGroupes(true);
             try {
                 const response = await fetch(`/api/grades/groupes?cursus=${cursus}&filiere=${filiere}`);
                 const data = await response.json();
-                if (data.success) {
+                if (!cancelled && data.success) {
                     setAvailableGroupes(data.groupes);
                 }
             } catch (error) {
                 console.error("Error loading groupes:", error);
             } finally {
-                setLoadingGroupes(false);
+                if (!cancelled) {
+                    setLoadingGroupes(false);
+                }
             }
         };
-        loadGroupes();
+        void loadGroupes();
+        return () => {
+            cancelled = true;
+        };
     }, [cursus, filiere]);
 
     // Load academic years when groupe changes
     useEffect(() => {
-        if (!cursus || !filiere || !groupe) {
-            setAvailableYears([]);
-            return;
-        }
-
+        let cancelled = false;
         const loadYears = async () => {
+            if (!cursus || !filiere || !groupe) {
+                setAvailableYears([]);
+                return;
+            }
             setLoadingYears(true);
             try {
                 const response = await fetch(
                     `/api/grades/academic-years?cursus=${cursus}&filiere=${filiere}&groupe=${groupe}`
                 );
                 const data = await response.json();
-                if (data.success) {
+                if (!cancelled && data.success) {
                     const unlockedYears = (data.academicYears as string[]).filter(
                         (y) => !isAcademicYearLocked(y)
                     );
@@ -225,45 +234,58 @@ export default function SetupPage() {
             } catch (error) {
                 console.error("Error loading years:", error);
             } finally {
-                setLoadingYears(false);
+                if (!cancelled) {
+                    setLoadingYears(false);
+                }
             }
         };
-        loadYears();
+        void loadYears();
+        return () => {
+            cancelled = true;
+        };
     }, [cursus, filiere, groupe]);
 
     // Fetch template and branches when all selections are made
     useEffect(() => {
-        if (!cursus || !filiere || !groupe || !academicYear) {
-            setAvailableBranches([]);
-            setSelectedBranch("");
-            setSteps([1, 2, 3, 4]);
-            return;
-        }
+        let cancelled = false;
         const fetchTemplate = async () => {
+            if (!cursus || !filiere || !groupe || !academicYear) {
+                setAvailableBranches([]);
+                setSelectedBranch("");
+                setSteps([1, 2, 3, 4]);
+                return;
+            }
             try {
                 const res = await fetch(`/api/grades/year-template-by-path?cursus=${cursus}&filiere=${filiere}&groupe=${groupe}&academicYear=${academicYear}`);
+                if (cancelled) return;
                 if (!res.ok) {
                     setAvailableBranches([]);
                     setSelectedBranch("");
                     return;
                 }
                 const data = await res.json();
+                if (cancelled) return;
                 if (data.success && data.template && Array.isArray(data.template.branches) && data.template.branches.length > 0) {
                     setAvailableBranches(data.template.branches);
                     setSelectedBranch("");
-                    setSteps([1, 2, 3, 4,5]);
+                    setSteps([1, 2, 3, 4, 5]);
                 } else {
                     setAvailableBranches([]);
                     setSelectedBranch("");
                     setSteps([1, 2, 3, 4]);
                 }
-            } catch (e) {
-                setAvailableBranches([]);
-                setSelectedBranch("");
-                setSteps([1, 2, 3, 4]);
+            } catch {
+                if (!cancelled) {
+                    setAvailableBranches([]);
+                    setSelectedBranch("");
+                    setSteps([1, 2, 3, 4]);
+                }
             }
         };
-        fetchTemplate();
+        void fetchTemplate();
+        return () => {
+            cancelled = true;
+        };
     }, [cursus, filiere, groupe, academicYear]);
 
     const handleCursusChange = (value: string) => {

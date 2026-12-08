@@ -33,28 +33,35 @@ export async function getUserBySession(session: Session | null, request: NextReq
         // Save to DB
         await db.collection('users').insertOne(userDB);
     } else if (userDB) {
-        // Update user info
-        const newData: Partial<UserDB> = {
-            image: session.user.image || '',
-            clientIP,
-            lastLogin: new Date(),
-        };
+        // Throttle DB writes on read-only page renders (only update every 15min or when metadata changed)
+        const now = new Date();
+        const lastLoginMs = userDB.lastLogin ? new Date(userDB.lastLogin).getTime() : 0;
+        const shouldRefreshLogin = now.getTime() - lastLoginMs > 15 * 60 * 1000;
+        const nextImage = session.user.image || '';
+        const imageChanged = nextImage !== (userDB.image || '');
+        const ipChanged = Boolean(clientIP) && clientIP !== (userDB.clientIP || '');
+        const missingCreatedAt = !userDB.createdAt;
 
-        // Add createdAt if it doesn't exist (for existing users before this field was added)
-        if (!userDB.createdAt) {
-            newData.createdAt = new Date();
+        if (shouldRefreshLogin || imageChanged || ipChanged || missingCreatedAt) {
+            const newData: Partial<UserDB> = {
+                image: nextImage,
+                clientIP: clientIP || userDB.clientIP || '',
+                lastLogin: now,
+            };
+
+            if (missingCreatedAt) {
+                newData.createdAt = now;
+            }
+
+            await db.collection('users').updateOne(
+                {email: session.user.email},
+                {$set: newData}
+            );
+            userDB = {
+                ...userDB,
+                ...newData,
+            } as UserDB;
         }
-
-        // We update the data at each login to make sure we got the freshest info
-        await db.collection('users').updateOne(
-            {email: session.user.email},
-            {$set: newData}
-        );
-        // Merge the new data into userDB
-        userDB = {
-            ...userDB,
-            ...newData,
-        } as UserDB;
     }
 
     if (!userDB) return null;

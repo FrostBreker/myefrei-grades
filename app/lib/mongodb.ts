@@ -1,6 +1,12 @@
 import {MongoClient, MongoClientOptions} from "mongodb";
+import {ensureMongoIndexes} from "@lib/db/ensureIndexes";
 
-const options: MongoClientOptions = {};
+const options: MongoClientOptions = {
+    maxPoolSize: 20,
+    minPoolSize: 2,
+    maxIdleTimeMS: 60_000,
+    serverSelectionTimeoutMS: 5_000,
+};
 
 // Declare the global type for TypeScript
 declare global {
@@ -42,19 +48,16 @@ if (uri) {
 }
 
 if (uri) {
-    if (process.env.NODE_ENV === "development") {
-        // In development mode, use a global variable so that the value
-        // is preserved across module reloads caused by HMR (Hot Module Replacement).
-        if (!global._mongoClientPromise) {
-            const client = new MongoClient(uri, options);
-            global._mongoClientPromise = client.connect();
-        }
-        clientPromise = global._mongoClientPromise;
-    } else {
-        // In production mode, it's best to not use a global variable.
+    // Reuse the MongoClient promise across module reloads and serverless invocations
+    if (!global._mongoClientPromise) {
         const client = new MongoClient(uri, options);
-        clientPromise = client.connect();
+        global._mongoClientPromise = client.connect().then((connectedClient) => {
+            // Fire-and-forget index creation once per process
+            void ensureMongoIndexes(connectedClient.db());
+            return connectedClient;
+        });
     }
+    clientPromise = global._mongoClientPromise;
 } else {
     // During build or if URI is invalid - create a promise that throws when used
     clientPromise = Promise.reject(
