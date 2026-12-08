@@ -30,6 +30,7 @@ import {
     ArrowRight
 } from "lucide-react";
 import {Cursus, Filiere, Groupe} from "@lib/grades/types";
+import {isAcademicYearLocked} from "@lib/grades/utils";
 
 // Helper functions to get display labels
 const getCursusLabel = (cursus: string) => {
@@ -50,6 +51,11 @@ const getCursusLabel = (cursus: string) => {
 
 const getFiliereLabel = (filiere: string) => {
     const labels: Record<string, { label: string; year: string }> = {
+        P1: {label: "Prépa 1", year: "1ère année"},
+        P2: {label: "Prépa 2", year: "2ème année"},
+        I1: {label: "Ingénieur 1", year: "3ème année"},
+        I2: {label: "Ingénieur 2", year: "4ème année"},
+        I3: {label: "Ingénieur 3", year: "5ème année"},
         L1: {label: "Licence 1", year: "1ère année"},
         L2: {label: "Licence 2", year: "2ème année"},
         L3: {label: "Licence 3", year: "3ème année"},
@@ -207,10 +213,13 @@ export default function SetupPage() {
                 );
                 const data = await response.json();
                 if (data.success) {
-                    setAvailableYears(data.academicYears);
+                    const unlockedYears = (data.academicYears as string[]).filter(
+                        (y) => !isAcademicYearLocked(y)
+                    );
+                    setAvailableYears(unlockedYears);
                     // Auto-select if only one year available
-                    if (data.academicYears.length === 1) {
-                        setAcademicYear(data.academicYears[0]);
+                    if (unlockedYears.length === 1) {
+                        setAcademicYear(unlockedYears[0]);
                     }
                 }
             } catch (error) {

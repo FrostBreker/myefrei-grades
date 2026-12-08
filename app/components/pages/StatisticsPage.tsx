@@ -78,16 +78,10 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
 
     // Determine which semester to show stats for based on query param, or default to most recent semester
     let currentSemester: UserSemestersFormated;
-    let ues: UE[] = [];
     if (semesterId) {
         const foundSemester = semesters.find(sem => sem._id.toString() === semesterId);
         if (foundSemester) {
             currentSemester = foundSemester;
-            const originalSemester = userSemesters.find(sem => sem._id.toString() === semesterId);
-            if (originalSemester) {
-                const data = getUEs(originalSemester);
-                ues = data.ues;
-            }
         } else {
             redirect("/grades");
         }
@@ -111,6 +105,9 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
         }
     }
 
+    const originalSemester = userSemesters.find(sem => sem._id.toString() === currentSemester._id);
+    const ues: UE[] = originalSemester ? getUEs(originalSemester).ues : [];
+
 
     return (
         <div className="min-h-screen bg-background py-4 md:py-8">
@@ -128,14 +125,14 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
                     </div>
 
                     {/* Semester selector */}
-                    <Suspense key={semesterId} fallback={<StatisticsSemesterSelectorFallbackSkeleton/>}>
+                    <Suspense key={currentSemester._id} fallback={<StatisticsSemesterSelectorFallbackSkeleton/>}>
                         <StatisticsSemesterSelector semesters={semesters} selectedSemester={currentSemester}/>
                     </Suspense>
                 </div>
 
                 {/* Stats content */}
-                <Suspense key={semesterId} fallback={<SkeletonStatsContent/>}>
-                    <StatsContent userId={user._id} semester={currentSemester.semester} academicYear={currentSemester.academicYear} semesterId={semesterId} ues={ues}/>
+                <Suspense key={currentSemester._id} fallback={<SkeletonStatsContent/>}>
+                    <StatsContent userId={user._id} semester={currentSemester.semester} academicYear={currentSemester.academicYear} semesterId={currentSemester._id} ues={ues}/>
                 </Suspense>
             </div>
         </div>

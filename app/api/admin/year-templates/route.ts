@@ -41,7 +41,7 @@ export async function GET() {
 export async function POST(request: Request) {
     return instrumentApiRoute('admin/year-templates/POST', async () => {
         try {
-            const isAuthorized = await requestAuthCheck();
+            const isAuthorized = await requestAdminCheck();
             if (!isAuthorized) return;
 
             const {cursus, filiere, groupe, branches, academicYear, semesters} = await request.json();

@@ -3,6 +3,7 @@ import {getServerSession} from "next-auth";
 import {authOptions} from "@api/auth/[...nextauth]/route";
 import {addAcademicPath, createAcademicProfile, getAcademicProfile} from "@lib/grades/profileService";
 import {Branch, Cursus, Filiere, Groupe} from "@lib/grades/types";
+import {getCurrentAcademicYear, isAcademicYearLocked} from "@lib/grades/utils";
 import clientPromise from "@lib/mongodb";
 import { instrumentApiRoute, noticeError, recordCustomEvent } from "@lib/newrelic";
 
@@ -25,6 +26,14 @@ export async function POST(request: Request) {
                 return NextResponse.json(
                     {error: "Paramètres manquants"},
                     {status: 400}
+                );
+            }
+
+            const targetYear = (academicYear as string) || getCurrentAcademicYear();
+            if (isAcademicYearLocked(targetYear)) {
+                return NextResponse.json(
+                    {error: `L'année académique ${targetYear} est clôturée et verrouillée`},
+                    {status: 403}
                 );
             }
 

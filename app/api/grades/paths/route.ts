@@ -7,6 +7,7 @@ import {
     removeAcademicPath
 } from "@lib/grades/profileService";
 import {AcademicPath, Branch, Cursus, Filiere, Groupe} from "@lib/grades/types";
+import {getCurrentAcademicYear, isAcademicYearLocked} from "@lib/grades/utils";
 import {requestAuthCheck} from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
@@ -90,13 +91,30 @@ export async function POST(request: Request) {
                 );
             }
 
+            const targetAcademicYear = academicYear || getCurrentAcademicYear();
+
+            if (isAcademicYearLocked(targetAcademicYear)) {
+                return NextResponse.json(
+                    {error: `L'année académique ${targetAcademicYear} est clôturée et verrouillée`},
+                    {status: 403}
+                );
+            }
+
+            const existingProfile = await getAcademicProfile(user._id.toString());
+            if (existingProfile?.paths.some(p => p.academicYear === targetAcademicYear)) {
+                return NextResponse.json(
+                    {error: `Vous avez déjà un parcours pour l'année ${targetAcademicYear}. Utilisez « Changer mon parcours » pour en changer.`},
+                    {status: 409}
+                );
+            }
+
             const profile = await addAcademicPath(
                 user._id.toString(),
                 cursus as Cursus,
                 filiere as Filiere,
                 groupe as Groupe,
                 branch as Branch,
-                academicYear,
+                targetAcademicYear,
                 setAsActive,
                 session.user.email
             );
@@ -208,6 +226,13 @@ export async function DELETE(request: Request) {
                 return NextResponse.json(
                     {error: "Parcours non trouvé"},
                     {status: 404}
+                );
+            }
+
+            if (isAcademicYearLocked(path.academicYear)) {
+                return NextResponse.json(
+                    {error: `Impossible de supprimer ou remplacer un parcours d'une année clôturée (${path.academicYear})`},
+                    {status: 403}
                 );
             }
 

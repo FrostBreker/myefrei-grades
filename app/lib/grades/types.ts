@@ -15,6 +15,15 @@ export type Branch = string;
 // Grade types for different evaluations
 export type GradeType = "TP" | "TD" | "PRJ" | "DE" | "CC" | "CO" | "CE" | "TOEIC" | "AUTRE";
 
+// Sub-grade entry for composed evaluations (e.g., TD composed of TD1, TD2, TD3...)
+export interface SubGradeEntry {
+    id: string;
+    name: string;
+    grade: number | null;
+    maxGrade: number;
+    coefficient: number;
+}
+
 // Individual grade entry (e.g., TP1, CC1, etc.)
 export interface GradeEntry {
     id: string;
@@ -24,6 +33,7 @@ export interface GradeEntry {
     grade: number | null;
     maxGrade: number;
     date?: Date;
+    subGrades?: SubGradeEntry[];
 }
 
 // Module within a UE (contains multiple grades)
@@ -106,6 +116,17 @@ export interface UserSemester extends Omit<UserSemesterDB, '_id' | 'userId' | 't
     templateId: string;
 }
 
+// Manual official ranking entered by a student for a path
+export interface ManualOfficialRanking {
+    annualAverage: number | null;
+    officialRank: number | null;
+    realPosition?: number | null;
+    totalRanked?: number | null;
+    juryDecision?: string;
+    nextProgram?: string;
+    updatedAt?: Date;
+}
+
 // Academic path - represents one year/filiere/groupe combination
 export interface AcademicPath {
     id: string;
@@ -115,6 +136,60 @@ export interface AcademicPath {
     academicYear: string;
     isActive: boolean;
     createdAt: Date;
+    manualOfficialRanking?: ManualOfficialRanking;
+}
+
+// Official jury ranking entry for one student (matched via studentNumber)
+export interface OfficialRankingEntry {
+    studentNumber: string;
+    annualAverage: number | null;
+    officialRank: number | null;
+    juryDecision: string;
+    nextProgram: string;
+}
+
+export interface OfficialRankingCohortStats {
+    totalStudentsCount: number;
+    rankedStudentsCount: number;
+    passedStudentsCount: number;
+    medianAverage: number | null;
+    maxAverage: number | null;
+    minAverage: number | null;
+    top15Threshold: number | null;
+    top40Threshold: number | null;
+    top75Threshold: number | null;
+}
+
+export interface OfficialRankingCohortDB {
+    _id: ObjectId;
+    cursus: Cursus;
+    filiere: Filiere;
+    academicYear: string;
+    label: string;
+    source?: string;
+    entries: OfficialRankingEntry[];
+    stats: OfficialRankingCohortStats;
+    createdAt: Date;
+    updatedAt: Date;
+}
+
+export interface StudentOfficialRankingView {
+    source: "official" | "manual";
+    cursus: Cursus;
+    filiere: Filiere;
+    academicYear: string;
+    label?: string;
+    sourceDocument?: string;
+    annualAverage: number | null;
+    officialRank: number | null;
+    realPosition: number | null;
+    tiedCount: number | null;
+    totalRanked: number | null;
+    totalStudents: number | null;
+    topPercent: number | null;
+    juryDecision: string;
+    nextProgram: string;
+    cohortStats?: OfficialRankingCohortStats;
 }
 
 // User profile with multiple academic paths

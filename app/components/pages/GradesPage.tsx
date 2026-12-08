@@ -1,7 +1,7 @@
 "use client";
 
-import {useState, useEffect} from "react";
-import {Card, CardContent} from "@/components/ui/card";
+import { useState, useEffect, useMemo } from "react";
+import { Card, CardContent } from "@/components/ui/card";
 import {
     Select,
     SelectContent,
@@ -9,59 +9,93 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import {Label} from "@/components/ui/label";
+import { Label } from "@/components/ui/label";
 import {
     Tabs,
     TabsContent,
     TabsList,
     TabsTrigger,
 } from "@/components/ui/tabs";
-import {GraduationCap} from "lucide-react";
-import {UserSemester, AcademicProfile, AcademicPath} from "@lib/grades/types";
+import { Badge } from "@/components/ui/badge";
+import { GraduationCap, Lock } from "lucide-react";
+import {
+    UserSemester,
+    AcademicProfile,
+    AcademicPath,
+    StudentOfficialRankingView
+} from "@lib/grades/types";
+import { isAcademicYearLocked } from "@lib/grades/utils";
 import SemesterGradesEditor from "./SemesterGradesEditor";
 import GradeSemesterTab from "@components/grades/GradeSemesterTab";
+import PathAnnualSummaryCard from "@components/grades/PathAnnualSummaryCard";
 import AddAcademicPath from "@components/dialogs/AddAcademicPath";
 import ChangeAcademicPath from "@components/dialogs/ChangeAcademicPath";
-
 
 interface GradesPageProps {
     initialProfile: AcademicProfile;
     initialSemesters: UserSemester[];
+    initialRankingsByPath?: Record<string, StudentOfficialRankingView | null>;
     userEmail: string;
 }
 
-export default function GradesPage({initialProfile, initialSemesters, userEmail}: GradesPageProps) {
+export default function GradesPage({
+    initialProfile,
+    initialSemesters,
+    initialRankingsByPath = {},
+    userEmail
+}: GradesPageProps) {
     const [profile, setProfile] = useState<AcademicProfile>(initialProfile);
     const [semesters, setSemesters] = useState<UserSemester[]>(initialSemesters);
+    const [rankingsByPath, setRankingsByPath] =
+        useState<Record<string, StudentOfficialRankingView | null>>(initialRankingsByPath);
+
+    const sortedPaths = useMemo(
+        () => [...profile.paths].sort((a, b) => b.academicYear.localeCompare(a.academicYear)),
+        [profile.paths]
+    );
+
     const [activePath, setActivePath] = useState<AcademicPath | null>(
-        initialProfile.paths.find((p: AcademicPath) => p.isActive) || initialProfile.paths[0] || null
+        initialProfile.paths.find((p: AcademicPath) => p.isActive) ||
+            [...initialProfile.paths].sort((a, b) => b.academicYear.localeCompare(a.academicYear))[0] ||
+            null
     );
 
     const [editingSemester, setEditingSemester] = useState<UserSemester | null>(null);
 
     // State for available branches and selected branch per semester
-    const [semesterBranches, setSemesterBranches] = useState<Record<string, string[]>>({}); // { semesterId: [branches] }
-    const [selectedBranches, setSelectedBranches] = useState<Record<string, string>>({}); // { semesterId: branch }
+    const [semesterBranches, setSemesterBranches] = useState<Record<string, string[]>>({});
+    const [selectedBranches, setSelectedBranches] = useState<Record<string, string>>({});
 
-    // Function to refresh data after mutations
+    // Refresh profile, semesters, and official rankings after mutations
     const refreshData = async () => {
         try {
-            const [profileRes, semestersRes] = await Promise.all([
+            const [profileRes, semestersRes, rankingsRes] = await Promise.all([
                 fetch("/api/grades/paths"),
-                fetch("/api/grades/semesters")
+                fetch("/api/grades/semesters"),
+                fetch("/api/grades/official-rankings")
             ]);
 
-            const profileData = await profileRes.json();
-            const semestersData = await semestersRes.json();
+            const [profileData, semestersData, rankingsData] = await Promise.all([
+                profileRes.json(),
+                semestersRes.json(),
+                rankingsRes.json()
+            ]);
 
             if (profileData.success && profileData.profile) {
                 setProfile(profileData.profile);
+                const sorted = [...profileData.profile.paths].sort((a: AcademicPath, b: AcademicPath) =>
+                    b.academicYear.localeCompare(a.academicYear)
+                );
                 const active = profileData.profile.paths.find((p: AcademicPath) => p.isActive);
-                setActivePath(active || profileData.profile.paths[0]);
+                setActivePath(active || sorted[0] || null);
             }
 
             if (semestersData.success) {
                 setSemesters(semestersData.semesters);
+            }
+
+            if (rankingsData.success && rankingsData.rankingsByPath) {
+                setRankingsByPath(rankingsData.rankingsByPath);
             }
         } catch (error) {
             console.error("Error refreshing data:", error);
@@ -69,35 +103,37 @@ export default function GradesPage({initialProfile, initialSemesters, userEmail}
     };
 
     const handleSwitchPath = async (pathId: string) => {
+        const chosen = profile.paths.find((p) => p.id === pathId);
+        if (chosen) {
+            setActivePath(chosen);
+        }
         try {
             const response = await fetch("/api/grades/paths", {
                 method: "PUT",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({pathId})
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ pathId })
             });
 
             const data = await response.json();
-
-            if (data.success) {
-                await refreshData();
+            if (data.success && data.profile) {
+                setProfile(data.profile);
             }
         } catch (error) {
             console.error("Error switching path:", error);
         }
     };
 
-
     const handleSemesterUpdate = (updatedSemester: UserSemester) => {
-        setSemesters(prev =>
-            prev.map(s => s._id === updatedSemester._id ? updatedSemester : s)
+        setSemesters((prev) =>
+            prev.map((s) => (s._id === updatedSemester._id ? updatedSemester : s))
         );
     };
 
-
-    // Group semesters by path
-    const semestersByPath = profile.paths.map(path => {
+    // Group semesters by sorted path
+    const semestersByPath = sortedPaths.map((path) => {
         const pathSemesters = semesters.filter(
-            s => s.cursus === path.cursus &&
+            (s) =>
+                s.cursus === path.cursus &&
                 s.filiere === path.filiere &&
                 s.groupe === path.groupe &&
                 s.academicYear === path.academicYear
@@ -108,7 +144,7 @@ export default function GradesPage({initialProfile, initialSemesters, userEmail}
         };
     });
 
-    // Fetch branches for each semester when semesters or activePath change
+    // Fetch branches for each semester when semesters change
     useEffect(() => {
         const fetchBranches = async () => {
             const newSemesterBranches: Record<string, string[]> = {};
@@ -116,26 +152,33 @@ export default function GradesPage({initialProfile, initialSemesters, userEmail}
             for (const sem of semesters) {
                 if (!sem) continue;
                 try {
-                    const res = await fetch(`/api/grades/year-template-by-path?cursus=${sem.cursus}&filiere=${sem.filiere}&groupe=${sem.groupe}&academicYear=${sem.academicYear}`);
+                    const res = await fetch(
+                        `/api/grades/year-template-by-path?cursus=${sem.cursus}&filiere=${sem.filiere}&groupe=${sem.groupe}&academicYear=${sem.academicYear}`
+                    );
                     if (res.ok) {
                         const data = await res.json();
-                        if (data.success && data.template && Array.isArray(data.template.branches) && data.template.branches.length > 0) {
+                        if (
+                            data.success &&
+                            data.template &&
+                            Array.isArray(data.template.branches) &&
+                            data.template.branches.length > 0
+                        ) {
                             newSemesterBranches[sem._id] = data.template.branches;
                             newSelectedBranches[sem._id] = sem.branch || "";
                         }
                     }
-                } catch (e) { /* ignore */ }
+                } catch {
+                    // ignore
+                }
             }
             setSemesterBranches(newSemesterBranches);
             setSelectedBranches(newSelectedBranches);
         };
         fetchBranches();
-    }, [semesters, activePath]);
+    }, [semesters]);
 
-    // Handler for branch change
     const handleBranchChange = async (semesterId: string, branch: string) => {
-        setSelectedBranches(prev => ({ ...prev, [semesterId]: branch }));
-        // Update on server
+        setSelectedBranches((prev) => ({ ...prev, [semesterId]: branch }));
         try {
             await fetch(`/api/grades/semesters`, {
                 method: "PUT",
@@ -148,7 +191,6 @@ export default function GradesPage({initialProfile, initialSemesters, userEmail}
         }
     };
 
-    // Show semester editor if editing
     if (editingSemester) {
         return (
             <div className="min-h-screen bg-background py-8">
@@ -163,15 +205,16 @@ export default function GradesPage({initialProfile, initialSemesters, userEmail}
         );
     }
 
+    const currentPathId = activePath?.id || sortedPaths[0]?.id || "";
+
     return (
         <div className="min-h-screen bg-background py-4 md:py-8">
             <div className="px-3 md:px-4 max-w-7xl mx-auto">
                 {/* Header */}
                 <div className="mb-6 md:mb-8">
-                    {/*Add Path*/}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
                         <div className="flex items-center gap-3">
-                            <GraduationCap className="h-6 w-6 md:h-8 md:w-8 text-primary"/>
+                            <GraduationCap className="h-6 w-6 md:h-8 md:w-8 text-primary" />
                             <div>
                                 <h1 className="text-2xl md:text-4xl font-bold">Mes Notes</h1>
                                 <p className="text-sm md:text-base text-muted-foreground truncate max-w-50 sm:max-w-none">
@@ -179,69 +222,125 @@ export default function GradesPage({initialProfile, initialSemesters, userEmail}
                                 </p>
                             </div>
                         </div>
-                        <AddAcademicPath onPathAdded={refreshData} disabled={true}/>
+                        <AddAcademicPath
+                            onPathAdded={refreshData}
+                            existingPaths={profile.paths}
+                            disabled={false}
+                        />
                     </div>
 
                     {/* Path selector */}
                     <Card>
                         <CardContent className="p-3 md:p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                             <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
-                                <Label className="text-sm whitespace-nowrap">Parcours actif :</Label>
-                                <Select
-                                    value={activePath?.id}
-                                    onValueChange={handleSwitchPath}
-                                >
-                                    <SelectTrigger className="w-full sm:w-auto sm:min-w-75 cursor-pointer">
-                                        <SelectValue/>
+                                <Label className="text-sm whitespace-nowrap">Parcours affiché :</Label>
+                                <Select value={currentPathId} onValueChange={handleSwitchPath}>
+                                    <SelectTrigger className="w-full sm:w-auto sm:min-w-80 cursor-pointer">
+                                        <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {profile.paths.map(path => (
-                                            <SelectItem key={path.id} value={path.id} className={"cursor-pointer"}>
-                                                {path.cursus} {path.filiere} {path.groupe} ({path.academicYear})
-                                            </SelectItem>
-                                        ))}
+                                        {sortedPaths.map((path) => {
+                                            const locked = isAcademicYearLocked(path.academicYear);
+                                            return (
+                                                <SelectItem key={path.id} value={path.id} className="cursor-pointer">
+                                                    <span className="inline-flex items-center gap-2">
+                                                        <span>
+                                                            {path.cursus} {path.filiere} {path.groupe} ({path.academicYear})
+                                                        </span>
+                                                        {locked && (
+                                                            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                                                Clôturé
+                                                            </Badge>
+                                                        )}
+                                                    </span>
+                                                </SelectItem>
+                                            );
+                                        })}
                                     </SelectContent>
                                 </Select>
                             </div>
-                            {/*    Change academic Path*/}
-                            <ChangeAcademicPath activePath={activePath} refreshData={refreshData} disabled={false}/>
+                            <ChangeAcademicPath
+                                activePath={activePath}
+                                refreshData={refreshData}
+                                disabled={false}
+                            />
                         </CardContent>
                     </Card>
                 </div>
 
-                {/* Tabs for each path */}
-                <Tabs defaultValue={profile.paths[0]?.id} className="space-y-4 md:space-y-6">
-                    {semestersByPath.map(({path, semesters: pathSemesters}) => {
-                        const s1: UserSemester | undefined = pathSemesters.find(s => s.semester === 1);
-                        const s2: UserSemester | undefined = pathSemesters.find(s => s.semester === 2);
+                {/* Controlled Tabs for each path */}
+                <Tabs
+                    value={currentPathId}
+                    onValueChange={handleSwitchPath}
+                    className="space-y-4 md:space-y-6"
+                >
+                    {sortedPaths.length > 1 && (
+                        <TabsList className="flex flex-wrap h-auto gap-1 p-1 w-full sm:w-auto">
+                            {sortedPaths.map((path) => {
+                                const locked = isAcademicYearLocked(path.academicYear);
+                                return (
+                                    <TabsTrigger
+                                        key={path.id}
+                                        value={path.id}
+                                        className="cursor-pointer gap-1.5 text-xs sm:text-sm"
+                                    >
+                                        {locked && <Lock className="h-3 w-3 opacity-70" />}
+                                        <span>
+                                            {path.filiere} {path.groupe}
+                                        </span>
+                                        <span className="text-muted-foreground">({path.academicYear})</span>
+                                    </TabsTrigger>
+                                );
+                            })}
+                        </TabsList>
+                    )}
+
+                    {semestersByPath.map(({ path, semesters: pathSemesters }) => {
+                        const s1: UserSemester | undefined = pathSemesters.find((s) => s.semester === 1);
+                        const s2: UserSemester | undefined = pathSemesters.find((s) => s.semester === 2);
 
                         return (
                             <TabsContent key={path.id} value={path.id} className="space-y-6">
-                                {/* Always show S1 and S2 tabs */}
+                                {/* Annual overview & official jury ranking */}
+                                <PathAnnualSummaryCard
+                                    path={path}
+                                    s1={s1}
+                                    s2={s2}
+                                    officialRanking={rankingsByPath[path.id] ?? null}
+                                    onRankingUpdated={refreshData}
+                                />
+
+                                {/* S1 and S2 tabs */}
                                 <Tabs defaultValue="s1" className="space-y-6">
                                     <TabsList className="grid w-full grid-cols-2">
-                                        <TabsTrigger value="s1" className={"cursor-pointer"}>Semestre 1</TabsTrigger>
-                                        <TabsTrigger value="s2" className={"cursor-pointer"}>Semestre 2</TabsTrigger>
+                                        <TabsTrigger value="s1" className="cursor-pointer">
+                                            {s1?.name || "Semestre 1"}
+                                        </TabsTrigger>
+                                        <TabsTrigger value="s2" className="cursor-pointer">
+                                            {s2?.name || "Semestre 2"}
+                                        </TabsTrigger>
                                     </TabsList>
 
-                                    {/* Semester 1 Content */}
                                     <GradeSemesterTab
                                         semester={s1}
                                         semNumber={1}
                                         setEditingSemester={setEditingSemester}
                                         branches={s1 ? semesterBranches[s1._id] : []}
                                         selectedBranch={s1 ? selectedBranches[s1._id] : ""}
-                                        onBranchChange={s1 ? (branch) => handleBranchChange(s1._id, branch) : undefined}
+                                        onBranchChange={
+                                            s1 ? (branch) => handleBranchChange(s1._id, branch) : undefined
+                                        }
                                     />
 
-                                    {/* Semester 2 Content */}
                                     <GradeSemesterTab
                                         semester={s2}
                                         semNumber={2}
                                         setEditingSemester={setEditingSemester}
                                         branches={s2 ? semesterBranches[s2._id] : []}
                                         selectedBranch={s2 ? selectedBranches[s2._id] : ""}
-                                        onBranchChange={s2 ? (branch) => handleBranchChange(s2._id, branch) : undefined}
+                                        onBranchChange={
+                                            s2 ? (branch) => handleBranchChange(s2._id, branch) : undefined
+                                        }
                                     />
                                 </Tabs>
                             </TabsContent>

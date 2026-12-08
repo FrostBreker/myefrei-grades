@@ -1,4 +1,4 @@
-import React, {Fragment, useEffect, useState} from 'react';
+import React, {Fragment, useEffect, useMemo, useState} from 'react';
 import {
     Dialog,
     DialogContent,
@@ -8,22 +8,28 @@ import {
     DialogTrigger,
 } from "@/components/ui/dialog";
 import {Button} from "@/components/ui/button";
-import {BookOpen, Loader2, Plus} from "lucide-react";
+import {BookOpen, CheckCircle2, Loader2, Plus} from "lucide-react";
 import {Card, CardContent} from "@/components/ui/card";
 import {Badge} from "@/components/ui/badge";
+import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select";
 import {loadAvailableTemplates} from "@components/client_functions/templates";
 import {TemplateOption} from "@components/client_types/templates";
+import {AcademicPath} from "@lib/grades/types";
+import {isAcademicYearLocked} from "@lib/grades/utils";
 
 type AddAcademicPathProps = {
     onPathAdded: () => void;
+    existingPaths?: AcademicPath[];
     disabled?: boolean;
-}
+};
 
-function AddAcademicPath({onPathAdded, disabled}: AddAcademicPathProps) {
+function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademicPathProps) {
     const [dialogOpen, setDialogOpen] = useState(false);
     const [templateOptions, setTemplateOptions] = useState<TemplateOption[]>([]);
     const [loadingTemplates, setLoadingTemplates] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
     const [selectedOption, setSelectedOption] = useState<TemplateOption | null>(null);
+    const [selectedBranch, setSelectedBranch] = useState<string>("");
 
     useEffect(() => {
         if (dialogOpen && disabled !== true) {
@@ -31,14 +37,32 @@ function AddAcademicPath({onPathAdded, disabled}: AddAcademicPathProps) {
         }
     }, [dialogOpen, disabled]);
 
-    const handleAddPath = async () => {
-        if (disabled) return;
+    const existingYears = useMemo(
+        () => new Set(existingPaths.map((p) => p.academicYear)),
+        [existingPaths]
+    );
 
-        if (!selectedOption) {
-            alert("Veuillez sélectionner un parcours");
+    const unlockedOptions = useMemo(
+        () => templateOptions.filter((opt) => !isAcademicYearLocked(opt.academicYear)),
+        [templateOptions]
+    );
+
+    const availableNewYearOptions = useMemo(
+        () => unlockedOptions.filter((opt) => !existingYears.has(opt.academicYear)),
+        [unlockedOptions, existingYears]
+    );
+
+    const requiresBranch = Boolean(selectedOption?.branches && selectedOption.branches.length > 0);
+    const canSubmit = Boolean(selectedOption) && (!requiresBranch || Boolean(selectedBranch)) && !submitting;
+
+    const handleAddPath = async () => {
+        if (disabled || !selectedOption) return;
+        if (requiresBranch && !selectedBranch) {
+            alert("Veuillez sélectionner votre classe / groupe");
             return;
         }
 
+        setSubmitting(true);
         try {
             const response = await fetch("/api/grades/paths", {
                 method: "POST",
@@ -47,6 +71,7 @@ function AddAcademicPath({onPathAdded, disabled}: AddAcademicPathProps) {
                     cursus: selectedOption.cursus,
                     filiere: selectedOption.filiere,
                     groupe: selectedOption.groupe,
+                    branch: requiresBranch ? selectedBranch : undefined,
                     academicYear: selectedOption.academicYear !== "Non spécifié" ? selectedOption.academicYear : undefined,
                     setAsActive: true
                 })
@@ -55,9 +80,9 @@ function AddAcademicPath({onPathAdded, disabled}: AddAcademicPathProps) {
             const data = await response.json();
 
             if (data.success) {
-                alert("✅ Nouveau parcours ajouté !");
                 setDialogOpen(false);
                 setSelectedOption(null);
+                setSelectedBranch("");
                 onPathAdded();
             } else {
                 alert(`❌ Erreur : ${data.error}`);
@@ -65,63 +90,120 @@ function AddAcademicPath({onPathAdded, disabled}: AddAcademicPathProps) {
         } catch (error) {
             console.error("Error adding path:", error);
             alert("❌ Erreur lors de l'ajout du parcours");
+        } finally {
+            setSubmitting(false);
         }
     };
 
     return (
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <Dialog
+            open={dialogOpen}
+            onOpenChange={(open) => {
+                setDialogOpen(open);
+                if (!open) {
+                    setSelectedOption(null);
+                    setSelectedBranch("");
+                }
+            }}
+        >
             <DialogTrigger asChild>
                 <Button size="default" className="w-full sm:w-auto cursor-pointer" disabled={disabled}>
-                    <Plus className="h-4 w-4 md:h-5 md:w-5 mr-2" />
-                    Ajouter un parcours
+                    <Plus className="h-4 w-4 md:h-5 md:w-5 mr-2"/>
+                    Ajouter une année / parcours
                 </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+            <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
                 <DialogHeader>
-                    <DialogTitle>Ajouter un nouveau parcours</DialogTitle>
+                    <DialogTitle>Ajouter un parcours pour une nouvelle année</DialogTitle>
                     <DialogDescription>
-                        Sélectionnez le parcours correspondant à votre nouvelle année
+                        Passez à l&apos;année suivante (ex: P2) ou poursuivez en redoublement (ex: P1) tout en conservant vos années précédentes verrouillées.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4 py-4">
                     {loadingTemplates ? (
                         <div className="text-center py-8">
-                            <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4 text-primary" />
+                            <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4 text-primary"/>
                             <p className="text-muted-foreground">Chargement des parcours disponibles...</p>
                         </div>
-                    ) : templateOptions.length === 0 ? (
-                        <div className="text-center py-8">
-                            <BookOpen className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-                            <p className="text-muted-foreground">
-                                Aucun parcours disponible. Contactez un administrateur.
-                            </p>
+                    ) : availableNewYearOptions.length === 0 ? (
+                        <div className="text-center py-8 space-y-2">
+                            {unlockedOptions.length > 0 ? (
+                                <>
+                                    <CheckCircle2 className="h-12 w-12 mx-auto mb-2 text-green-500"/>
+                                    <p className="font-medium">
+                                        Tu as déjà un parcours configuré pour l&apos;année en cours !
+                                    </p>
+                                    <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                                        Si tu t&apos;es trompé de filière ou de spécialité sur l&apos;année actuelle, utilise le bouton « Changer mon parcours ».
+                                    </p>
+                                </>
+                            ) : (
+                                <>
+                                    <BookOpen className="h-12 w-12 mx-auto mb-2 text-muted-foreground"/>
+                                    <p className="text-muted-foreground">
+                                        Aucun nouveau parcours ouvert disponible. Contactez un administrateur.
+                                    </p>
+                                </>
+                            )}
                         </div>
                     ) : (
                         <Fragment>
-                            <div className="space-y-3">
-                                {templateOptions.map((option, index) => (
-                                    <Card
-                                        key={index}
-                                        className={`cursor-pointer transition-all hover:shadow-md ${
-                                            selectedOption === option
-                                                ? "border-2 border-primary bg-primary/5"
-                                                : "border-2 border-transparent"
-                                        }`}
-                                        onClick={() => setSelectedOption(option)}
-                                    >
-                                        <CardContent className="p-4">
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center gap-3">
-                                                    <div>
-                                                        <div className="flex items-center gap-2 mb-1">
+                            <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+                                {availableNewYearOptions.map((option) => {
+                                    const isSelected =
+                                        selectedOption?.cursus === option.cursus &&
+                                        selectedOption?.filiere === option.filiere &&
+                                        selectedOption?.groupe === option.groupe &&
+                                        selectedOption?.academicYear === option.academicYear;
+
+                                    return (
+                                        <Card
+                                            key={`${option.cursus}_${option.filiere}_${option.groupe}_${option.academicYear}`}
+                                            className={`cursor-pointer transition-all hover:shadow-md ${
+                                                isSelected
+                                                    ? "border-2 border-primary bg-primary/5"
+                                                    : "border-2 border-transparent"
+                                            }`}
+                                            onClick={() => {
+                                                if (!isSelected) {
+                                                    setSelectedOption(option);
+                                                    setSelectedBranch("");
+                                                }
+                                            }}
+                                        >
+                                            <CardContent className="p-4">
+                                                <div className="flex items-start justify-between gap-3">
+                                                    <div className="flex-1 space-y-2">
+                                                        <div className="flex flex-wrap items-center gap-2">
                                                             <Badge variant="secondary">{option.cursus}</Badge>
-                                                            <Badge variant="secondary">{option.filiere}</Badge>
+                                                            <Badge variant="default">{option.filiere}</Badge>
                                                             <Badge variant="outline">{option.groupe}</Badge>
+                                                            <span className="text-sm text-muted-foreground">
+                                                                • Année {option.academicYear}
+                                                            </span>
                                                         </div>
-                                                        <p className="text-sm text-muted-foreground">
-                                                            Année : {option.academicYear}
-                                                        </p>
-                                                        <div className="flex gap-2 mt-2">
+
+                                                        {option.branches && option.branches.length > 0 && isSelected && (
+                                                            <div
+                                                                className="pt-1 max-w-xs"
+                                                                onClick={(e) => e.stopPropagation()}
+                                                            >
+                                                                <Select value={selectedBranch} onValueChange={setSelectedBranch}>
+                                                                    <SelectTrigger className="w-full cursor-pointer bg-background">
+                                                                        <SelectValue placeholder="Choisis ta classe / ton groupe"/>
+                                                                    </SelectTrigger>
+                                                                    <SelectContent>
+                                                                        {option.branches.map((branch) => (
+                                                                            <SelectItem className="cursor-pointer" key={branch} value={branch}>
+                                                                                {branch}
+                                                                            </SelectItem>
+                                                                        ))}
+                                                                    </SelectContent>
+                                                                </Select>
+                                                            </div>
+                                                        )}
+
+                                                        <div className="flex flex-wrap gap-2">
                                                             {option.hasS1 ? (
                                                                 <Badge className="bg-green-500 text-xs">S1 ✓</Badge>
                                                             ) : (
@@ -130,18 +212,23 @@ function AddAcademicPath({onPathAdded, disabled}: AddAcademicPathProps) {
                                                             {option.hasS2 ? (
                                                                 <Badge className="bg-blue-500 text-xs">S2 ✓</Badge>
                                                             ) : (
-                                                                <Badge variant="outline" className="text-xs text-muted-foreground">S2 ✕</Badge>
+                                                                <Badge variant="outline" className="text-xs text-muted-foreground">S2 à venir</Badge>
+                                                            )}
+                                                            {option.branches && option.branches.length > 0 && (
+                                                                <Badge variant="outline" className="text-xs">
+                                                                    Classes : {option.branches.join(", ")}
+                                                                </Badge>
                                                             )}
                                                         </div>
                                                     </div>
+                                                    {isSelected && (
+                                                        <Badge className="shrink-0">Sélectionné</Badge>
+                                                    )}
                                                 </div>
-                                                {selectedOption === option && (
-                                                    <Badge className="ml-4">Sélectionné</Badge>
-                                                )}
-                                            </div>
-                                        </CardContent>
-                                    </Card>
-                                ))}
+                                            </CardContent>
+                                        </Card>
+                                    );
+                                })}
                             </div>
                             <div className="flex gap-3 pt-4 border-t">
                                 <Button
@@ -149,17 +236,25 @@ function AddAcademicPath({onPathAdded, disabled}: AddAcademicPathProps) {
                                     onClick={() => {
                                         setDialogOpen(false);
                                         setSelectedOption(null);
+                                        setSelectedBranch("");
                                     }}
-                                    className="flex-1 cursor-pointer transition-all hover:shadow-md text-primary"
+                                    className="flex-1 cursor-pointer"
                                 >
                                     Annuler
                                 </Button>
                                 <Button
                                     onClick={handleAddPath}
-                                    disabled={!selectedOption}
+                                    disabled={!canSubmit}
                                     className="flex-1 cursor-pointer"
                                 >
-                                    Ajouter ce parcours
+                                    {submitting ? (
+                                        <>
+                                            <Loader2 className="h-4 w-4 mr-2 animate-spin"/>
+                                            Ajout...
+                                        </>
+                                    ) : (
+                                        "Ajouter ce parcours"
+                                    )}
                                 </Button>
                             </div>
                         </Fragment>

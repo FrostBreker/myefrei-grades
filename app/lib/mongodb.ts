@@ -4,7 +4,6 @@ const options: MongoClientOptions = {};
 
 // Declare the global type for TypeScript
 declare global {
-    // eslint-disable-next-line no-var
     var _mongoClientPromise: Promise<MongoClient> | undefined;
 }
 
@@ -28,6 +27,18 @@ if (uri && !uri.startsWith('mongodb://') && !uri.startsWith('mongodb+srv://')) {
     console.error('❌ Invalid MONGODB_URI format. Expected to start with "mongodb://" or "mongodb+srv://"');
     console.error('   Current value starts with:', JSON.stringify(uri.substring(0, 30)));
     uri = undefined;
+}
+
+// Ensure a default database name (myEfreiGrades) is present in the URI path so client.db() never falls back to "test"
+if (uri) {
+    const defaultDbName = process.env.MONGODB_DB || "myEfreiGrades";
+    const uriMatch = uri.match(/^(mongodb(?:\+srv)?:\/\/(?:[^@]+@)?[^/?]+)(\/[^?]*)?(\?.*)?$/);
+    if (uriMatch) {
+        const [, base, pathPart, queryPart = ""] = uriMatch;
+        if (!pathPart || pathPart === "/") {
+            uri = `${base}/${defaultDbName}${queryPart}`;
+        }
+    }
 }
 
 if (uri) {

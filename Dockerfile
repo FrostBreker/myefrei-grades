@@ -1,28 +1,30 @@
 # ---- Builder ----
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 
 COPY . .
 RUN npm run build
 
 # ---- Runner ----
-FROM node:20-alpine
+FROM node:24-alpine
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 
-COPY --from=builder /app/package*.json ./
-RUN npm install --omit=dev
+COPY --from=builder --chown=node:node /app/package*.json ./
+RUN npm ci --omit=dev && chown -R node:node /app/node_modules
 
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/next.config.* ./
+COPY --from=builder --chown=node:node /app/.next ./.next
+COPY --from=builder --chown=node:node /app/public ./public
+COPY --from=builder --chown=node:node /app/next.config.* ./
+
+USER node
 
 EXPOSE 3000
 
-CMD ["npm","run","start"]
+CMD ["npm", "run", "start"]
