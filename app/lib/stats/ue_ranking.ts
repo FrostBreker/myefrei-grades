@@ -24,7 +24,7 @@ export async function calculateUEStats(validSemesters: UserSemesterDB[]): Promis
         validSemesters.forEach(semester => {
             semester.ues.forEach(ue => {
                 const normalizedCode = normalizeUECode(ue.code);
-                if (normalizedCode === code && ue.average) {
+                if (normalizedCode === code && ue.average !== null && ue.average !== undefined) {
                     ueStudents.push({
                         userId: new ObjectId(semester.userId),
                         average: ue.average,

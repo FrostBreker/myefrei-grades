@@ -180,7 +180,7 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
                             </div>
                         </div>
                         {/*User Ranks in different groups*/}
-                        <div className="grid grid-cols-3 gap-3 md:gap-6 text-center">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 md:gap-4 text-center">
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
                                 <div className="text-xs text-muted-foreground">Groupe</div>
                                 <div className="font-bold text-green-500 text-sm md:text-base">
@@ -275,7 +275,7 @@ function SkeletonStatsContent() {
                                 <div className="h-8 w-24 bg-muted rounded mt-1"/>
                             </div>
                         </div>
-                        <div className="grid grid-cols-3 gap-3 md:gap-6 text-center">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 md:gap-4 text-center">
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
                                 <div className="text-xs text-muted-foreground">Groupe</div>
                                 <div className="h-6 w-16 bg-muted rounded mt-1 mx-auto"/>

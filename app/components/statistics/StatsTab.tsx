@@ -2,6 +2,7 @@ import React from 'react';
 import {UserGraphData, UserGroupStats} from "@lib/stats/types";
 import {UE} from "@lib/grades/types";
 import {UEList} from "@components/statistics/ModulesList";
+import {SubjectComparisonChart} from "@components/statistics/SubjectComparisonChart";
 import StatsLeaderboard from "@components/statistics/StatsLeaderboard";
 import UserStatsHeader from "@components/statistics/UserStatsHeader";
 import StatsGraph from "@components/statistics/StatsGraph";
@@ -34,8 +35,11 @@ function StatsTab({stats, level, semesterId, ues, graph}: StatsTabProps) {
         <div className="space-y-4">
             <UserStatsHeader stats={stats} level={level} />
             <StatsGraph graphData={graph} type={type} />
+            {level !== "cursus" && stats?.ueStats && stats.ueStats.length > 0 && (
+                <SubjectComparisonChart ueStats={stats.ueStats}/>
+            )}
             <StatsLeaderboard stats={stats} />
-            {level !== "cursus" && <UEList ues={ues} semesterId={semesterId}/>}
+            {level !== "cursus" && <UEList ues={ues} ueStats={stats?.ueStats} semesterId={semesterId}/>}
         </div>
     );
 }

@@ -26,7 +26,7 @@ export async function calculateModuleStats(validSemesters: UserSemesterDB[]): Pr
                 const ueCode = normalizeUECode(ue.code);
                 ue.modules.forEach(module => {
                     const normalizedModuleCode = ueCode + "/-/" + normalizeModuleCode(module.code);
-                    if (normalizedModuleCode === code && module.average) {
+                    if (normalizedModuleCode === code && module.average !== null && module.average !== undefined) {
                         moduleStudents.push({
                             rank: 0, // Rank will be calculated later
                             average: module.average,
@@ -90,7 +90,7 @@ function getModuleCodes(validSemesters: UserSemesterDB[]): string[] {
     SM102PM-2526PSA01 -> SM102-2526PSA01
     SM102I-2526PSA01 -> SM102-2526PSA01
     SM102-2526PSA01 -> SM102-2526PSA01 (unchanged) */
-function normalizeModuleCode(code: string): string {
+export function normalizeModuleCode(code: string): string {
     const dashIndex = code.indexOf('-');
     if (dashIndex === -1) return code;
 

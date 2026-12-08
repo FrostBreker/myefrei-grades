@@ -10,6 +10,7 @@ import {calculateStudentRankings} from "@lib/stats/user_ranking";
 import {calculateUEStats} from "@lib/stats/ue_ranking";
 import {calculateModuleStats} from "@lib/stats/module_ranking";
 import {CalculateUserGroupGraphStats, CalculateUserGroupStats} from "@lib/stats/group_stats";
+import {computeUEAndModuleStats} from "@lib/stats/subject_stats";
 
 const GRADES_STATS_COLLECTION = 'gradesStats';
 
@@ -240,14 +241,29 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         return null;
     }
 
+    const hasBranch = userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined;
+    const branchGroupName = hasBranch ? userSemester.branch : userSemester.groupe;
+    const branchType = hasBranch ? 'branch' : 'groupe';
+
     const branchStats: UserGroupStats | null = await CalculateUserGroupStats({
-        groupName: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined ? userSemester.branch : userSemester.groupe,
-        type: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined ? 'branch' : 'groupe',
+        groupName: branchGroupName,
+        type: branchType,
         previousRankings: speGlobalStats.previousRanking,
         currentRankings: speGlobalStats.lastRanking,
         userId: userId,
         hasBranch: true
-    })
+    });
+    if (branchStats) {
+        branchStats.ueStats = computeUEAndModuleStats({
+            ues: userSemester.ues,
+            currentRankings: speGlobalStats.lastRanking,
+            previousRankings: speGlobalStats.previousRanking,
+            userId,
+            groupName: branchGroupName ?? null,
+            type: branchType,
+            hasBranch: true,
+        });
+    }
 
     const groupStats: UserGroupStats | null = await CalculateUserGroupStats({
         groupName: userSemester.groupe ?? null,
@@ -255,8 +271,19 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         previousRankings: speGlobalStats.previousRanking,
         currentRankings: speGlobalStats.lastRanking,
         userId: userId,
-        hasBranch: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined
+        hasBranch
     });
+    if (groupStats) {
+        groupStats.ueStats = computeUEAndModuleStats({
+            ues: userSemester.ues,
+            currentRankings: speGlobalStats.lastRanking,
+            previousRankings: speGlobalStats.previousRanking,
+            userId,
+            groupName: userSemester.groupe ?? null,
+            type: 'groupe',
+            hasBranch,
+        });
+    }
 
     const speStats: UserGroupStats | null = await CalculateUserGroupStats({
         groupName: userSemester.filiere,
@@ -264,8 +291,19 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         previousRankings: speGlobalStats.previousRanking,
         currentRankings: speGlobalStats.lastRanking,
         userId: userId,
-        hasBranch: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined
+        hasBranch
     });
+    if (speStats) {
+        speStats.ueStats = computeUEAndModuleStats({
+            ues: userSemester.ues,
+            currentRankings: speGlobalStats.lastRanking,
+            previousRankings: speGlobalStats.previousRanking,
+            userId,
+            groupName: userSemester.filiere,
+            type: 'filiere',
+            hasBranch,
+        });
+    }
 
     const cursusStats: UserGroupStats | null = await CalculateUserGroupStats({
         groupName: userSemester.cursus,
@@ -273,7 +311,7 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         previousRankings: overallGlobalStats.previousRanking,
         currentRankings: overallGlobalStats.lastRanking,
         userId: userId,
-        hasBranch: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined
+        hasBranch
     });
 
 
