@@ -3,7 +3,7 @@ import {TabsContent} from "@/components/ui/tabs";
 import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
-import {BookOpen, Edit, Eye, FlaskConical, Lock} from "lucide-react";
+import {BookOpen, ClipboardPaste, Edit, Eye, FlaskConical, Lock} from "lucide-react";
 import {Module, UserSemester} from "@lib/grades/types";
 import {
     getDisplaySemesterLabel,
@@ -17,7 +17,7 @@ type Props = {
     semester: UserSemester | undefined;
     semNumber: number;
     filiere?: string;
-    setEditingSemester: (semester: UserSemester, simulationMode?: boolean) => void;
+    setEditingSemester: (semester: UserSemester, options?: { simulationMode?: boolean; openImport?: boolean }) => void;
     branches?: string[]; // Liste des branches disponibles pour ce semestre
     selectedBranch?: string; // Branche sélectionnée pour ce semestre
     onBranchChange?: (branch: string) => void; // Callback lors du changement de branche
@@ -214,7 +214,7 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
                             )}
                             <div className="flex flex-col sm:flex-row gap-2">
                                 <Button
-                                    onClick={() => setEditingSemester(semester, false)}
+                                    onClick={() => setEditingSemester(semester)}
                                     variant={semester.locked ? "outline" : "default"}
                                     className="flex-1 cursor-pointer"
                                 >
@@ -230,8 +230,18 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
                                         </>
                                     )}
                                 </Button>
+                                {!semester.locked && (
+                                    <Button
+                                        onClick={() => setEditingSemester(semester, { openImport: true })}
+                                        variant="outline"
+                                        className="sm:w-auto cursor-pointer"
+                                    >
+                                        <ClipboardPaste className="h-4 w-4 mr-2"/>
+                                        Importer MyEFREI
+                                    </Button>
+                                )}
                                 <Button
-                                    onClick={() => setEditingSemester(semester, true)}
+                                    onClick={() => setEditingSemester(semester, { simulationMode: true })}
                                     variant="outline"
                                     className="sm:w-auto cursor-pointer border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-500/10"
                                 >

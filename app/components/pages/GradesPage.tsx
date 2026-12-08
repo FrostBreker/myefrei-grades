@@ -68,9 +68,14 @@ export default function GradesPage({
 
     const [editingSemester, setEditingSemesterState] = useState<UserSemester | null>(null);
     const [openInSimulation, setOpenInSimulation] = useState<boolean>(false);
+    const [openInImport, setOpenInImport] = useState<boolean>(false);
 
-    const handleOpenSemesterEditor = (sem: UserSemester, simulationMode: boolean = false) => {
-        setOpenInSimulation(simulationMode);
+    const handleOpenSemesterEditor = (
+        sem: UserSemester,
+        options?: { simulationMode?: boolean; openImport?: boolean }
+    ) => {
+        setOpenInSimulation(Boolean(options?.simulationMode));
+        setOpenInImport(Boolean(options?.openImport));
         setEditingSemesterState(sem);
     };
 
@@ -252,9 +257,11 @@ export default function GradesPage({
                     <SemesterGradesEditor
                         semester={editingSemester}
                         initialSimulationMode={openInSimulation}
+                        initialOpenImport={openInImport}
                         onBack={() => {
                             setEditingSemesterState(null);
                             setOpenInSimulation(false);
+                            setOpenInImport(false);
                         }}
                         onUpdate={handleSemesterUpdate}
                     />
