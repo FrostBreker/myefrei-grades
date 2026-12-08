@@ -1,5 +1,5 @@
 import {UserGroupGraphStatsOPTS, UserGroupStatsOPTS} from "@lib/types";
-import {GroupRankDB, NumberDeviations, PlottingData, Rank, RankingDB, UserGroupGraphData, UserGroupStats, UserRankDB} from "@lib/stats/types";
+import {CohortDistributionStats, DistributionBucket, GroupRankDB, NumberDeviations, PlottingData, Rank, RankingDB, UserGroupGraphData, UserGroupStats, UserRankDB} from "@lib/stats/types";
 import {getUserDisplayNamesForRanking} from "@lib/user/checkIfUserShowInStats";
 
 export async function CalculateUserGroupStats(fetchOpts: UserGroupStatsOPTS): Promise<UserGroupStats | null> {
@@ -97,6 +97,11 @@ export async function CalculateUserGroupStats(fetchOpts: UserGroupStatsOPTS): Pr
             ? await constructGroupRank(currentGroupRankings, previousGroupRankings ? previousGroupRankings : null)
             : [];
 
+    const distribution = computeDistributionStats(
+        currentStudentRankings ?? [],
+        userCurrentRanking?.average ?? null
+    );
+
     return {
         groupName: hasBranch || (type === 'filiere' || type === 'cursus') ? (groupName ?? "") : extractUniqueGroupName(currentStudentRankings ?? []),
         semester: currentRankings.semester,
@@ -107,7 +112,73 @@ export async function CalculateUserGroupStats(fetchOpts: UserGroupStatsOPTS): Pr
         studentRank,
         studentRankings,
         groupRankings,
+        distribution,
     }
+}
+
+const DISTRIBUTION_RANGES: { label: string; min: number; max: number }[] = [
+    { label: "< 8", min: 0, max: 8 },
+    { label: "8–10", min: 8, max: 10 },
+    { label: "10–11", min: 10, max: 11 },
+    { label: "11–12", min: 11, max: 12 },
+    { label: "12–13", min: 12, max: 13 },
+    { label: "13–14", min: 13, max: 14 },
+    { label: "14–15", min: 14, max: 15 },
+    { label: "15–16", min: 15, max: 16 },
+    { label: "16–18", min: 16, max: 18 },
+    { label: "18–20", min: 18, max: 20.01 },
+];
+
+function computePercentile(sortedAsc: number[], p: number): number {
+    if (sortedAsc.length === 0) return 0;
+    if (sortedAsc.length === 1) return Math.round(sortedAsc[0] * 100) / 100;
+    const idx = p * (sortedAsc.length - 1);
+    const low = Math.floor(idx);
+    const high = Math.ceil(idx);
+    const weight = idx - low;
+    const value = sortedAsc[low] * (1 - weight) + sortedAsc[high] * weight;
+    return Math.round(value * 100) / 100;
+}
+
+function computeDistributionStats(
+    rankings: UserRankDB[],
+    userAvg: number | null
+): CohortDistributionStats | null {
+    const averages = rankings
+        .map((r) => r.average)
+        .filter((a): a is number => typeof a === "number" && !Number.isNaN(a));
+
+    if (averages.length < 3) return null;
+
+    const sorted = [...averages].sort((a, b) => a - b);
+    const n = sorted.length;
+
+    const buckets: DistributionBucket[] = DISTRIBUTION_RANGES.map((range) => {
+        const count = sorted.filter((v) => v >= range.min && v < range.max).length;
+        return {
+            label: range.label,
+            min: range.min,
+            max: range.max,
+            count,
+            percent: Math.round((count / n) * 100),
+        };
+    });
+
+    const betterThanPercent =
+        userAvg !== null && userAvg > 0
+            ? Math.round((sorted.filter((v) => v < userAvg).length / n) * 100)
+            : null;
+
+    return {
+        buckets,
+        q1: computePercentile(sorted, 0.25),
+        median: computePercentile(sorted, 0.5),
+        q3: computePercentile(sorted, 0.75),
+        p90: computePercentile(sorted, 0.9),
+        min: Math.round(sorted[0] * 100) / 100,
+        max: Math.round(sorted[n - 1] * 100) / 100,
+        betterThanPercent,
+    };
 }
 
 // CalculateUserGroupGraphStats will calculate the stats for the graph, which is the average of the top 10 students in the group, and the percentage compared to previous ranking
