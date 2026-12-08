@@ -20,7 +20,7 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import {Button} from "@/components/ui/button";
-import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, Users, History, Trophy, Globe} from "lucide-react";
+import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, ShieldAlert, Users, History, Trophy, Globe} from "lucide-react";
 import {useIsAdmin} from "@lib/hooks/useIsAdmin";
 
 interface UserProfile {
@@ -216,6 +216,14 @@ function Navbar() {
                                                         Classements officiels
                                                     </Link>
                                                     <Link
+                                                        href="/admin/ranking-moderation"
+                                                        onClick={() => setIsOpen(false)}
+                                                        className="flex items-center gap-3 text-base font-medium transition-colors text-primary hover:text-primary/80 p-2 rounded-md hover:bg-accent"
+                                                    >
+                                                        <ShieldAlert className="h-5 w-5"/>
+                                                        Modération classements
+                                                    </Link>
+                                                    <Link
                                                         href="/admin/mobility"
                                                         onClick={() => setIsOpen(false)}
                                                         className="flex items-center gap-3 text-base font-medium transition-colors text-primary hover:text-primary/80 p-2 rounded-md hover:bg-accent"
@@ -327,6 +335,12 @@ function Navbar() {
                                                 <Link href="/admin/official-rankings" className="flex items-center gap-2">
                                                     <Trophy className="h-4 w-4"/>
                                                     Classements officiels
+                                                </Link>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem asChild className="cursor-pointer">
+                                                <Link href="/admin/ranking-moderation" className="flex items-center gap-2">
+                                                    <ShieldAlert className="h-4 w-4"/>
+                                                    Modération classements
                                                 </Link>
                                             </DropdownMenuItem>
                                             <DropdownMenuItem asChild className="cursor-pointer">

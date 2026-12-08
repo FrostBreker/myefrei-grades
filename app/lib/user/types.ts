@@ -1,5 +1,7 @@
 import {ObjectId} from "mongodb";
 
+export type UserRankingStatus = "normal" | "verified" | "excluded";
+
 export interface User {
     _id: string;
     name: string;
@@ -18,6 +20,9 @@ export interface User {
     lastName?: string;
     studentNumber?: string;
     nameInStats?: boolean;
+    rankingStatus?: UserRankingStatus;
+    rankingModerationNote?: string;
+    rankingModeratedAt?: Date;
 }
 
 export interface UserDB {
@@ -38,4 +43,7 @@ export interface UserDB {
     lastName?: string;
     studentNumber?: string;
     nameInStats?: boolean;
+    rankingStatus?: UserRankingStatus;
+    rankingModerationNote?: string;
+    rankingModeratedAt?: Date;
 }

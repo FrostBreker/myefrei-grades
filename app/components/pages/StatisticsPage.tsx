@@ -22,6 +22,7 @@ import {SkeletonUserStatsHeader} from "@components/statistics/UserStatsHeader";
 import {SkeletonStatsGraph} from "@components/statistics/StatsGraph";
 import {SkeletonLeaderboardStats} from "@components/statistics/StatsLeaderboard";
 import {SkeletonUEList} from "@components/statistics/ModulesList";
+import {ReliabilityBanner} from "@components/statistics/ReliabilityBanner";
 
 export type UserSemestersFormated = {
     _id: string;
@@ -143,10 +144,26 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
         return <UnAvailableStatsContent/>;
     }
 
-    const currentUserAverage = stats.overall?.userAverage?.current ?? 0;
+    const currentUserAverage =
+        (stats.overall?.userAverage?.current && stats.overall.userAverage.current > 0
+            ? stats.overall.userAverage.current
+            : stats.userAverageDirect) ?? null;
     const {branch, group, spe, overall} = stats;
+    const formatRankCell = (rank?: number, total?: number) => {
+        if (!rank || rank <= 0) return "Non classé";
+        return `#${rank}/${total ?? "-"}`;
+    };
+    const branchRankVal = branch?.studentRank?.current || group?.studentRank?.current;
+    const branchTotalVal = branch?.numberOfStudents ?? group?.numberOfStudents;
+
     return (
         <Fragment>
+            {/* Reliability status banner */}
+            <ReliabilityBanner
+                reliability={stats.reliability}
+                cohortReliability={stats.cohortReliability}
+            />
+
             {/* Summary card */}
             <Card className="bg-linear-to-r from-primary/10 to-primary/5">
                 <CardContent className="p-4 md:p-6">
@@ -159,7 +176,7 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
                             <div>
                                 <div className="text-xs md:text-sm text-muted-foreground">Ta moyenne</div>
                                 <div className="text-2xl md:text-3xl font-bold">
-                                    {currentUserAverage.toFixed(2) ?? "-"}/20
+                                    {currentUserAverage !== null ? `${currentUserAverage.toFixed(2)}/20` : "-/20"}
                                     <TrendIndicator value={stats.overall?.userAverage?.raw ?? 0}/>
                                 </div>
                             </div>
@@ -169,25 +186,25 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
                                 <div className="text-xs text-muted-foreground">Groupe</div>
                                 <div className="font-bold text-green-500 text-sm md:text-base">
-                                    #{branch?.studentRank?.current ?? (group?.studentRank?.current ?? "-")}/{branch?.numberOfStudents ?? (group?.numberOfStudents ?? "-")}
+                                    {formatRankCell(branchRankVal, branchTotalVal)}
                                 </div>
                             </div>
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
                                 <div className="text-xs text-muted-foreground">Spécialité</div>
                                 <div className="font-bold text-blue-500 text-sm md:text-base">
-                                    #{group?.studentRank?.current ?? "-"}/{group?.numberOfStudents ?? "-"}
+                                    {formatRankCell(group?.studentRank?.current, group?.numberOfStudents)}
                                 </div>
                             </div>
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
                                 <div className="text-xs text-muted-foreground">Filière</div>
                                 <div className="font-bold text-purple-500 text-sm md:text-base">
-                                    #{spe?.studentRank?.current ?? "-"}/{spe?.numberOfStudents ?? "-"}
+                                    {formatRankCell(spe?.studentRank?.current, spe?.numberOfStudents)}
                                 </div>
                             </div>
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
                                 <div className="text-xs text-muted-foreground">Cursus</div>
                                 <div className="font-bold text-orange-500 text-sm md:text-base">
-                                    #{overall?.studentRank?.current ?? "-"}/{overall?.numberOfStudents ?? "-"}
+                                    {formatRankCell(overall?.studentRank?.current, overall?.numberOfStudents)}
                                 </div>
                             </div>
                         </div>
@@ -224,20 +241,60 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
 
                 {branch?.numberOfStudents && (
                     <TabsContent value="branch">
-                        <StatsTab stats={branch ?? group} level="branch" ues={ues} semesterId={semesterId} graph={graphStats}/>
+                        <StatsTab
+                            stats={branch ?? group}
+                            level="branch"
+                            ues={ues}
+                            semesterId={semesterId}
+                            graph={graphStats}
+                            currentUserId={userId.toString()}
+                            semester={semester}
+                            academicYear={academicYear}
+                            userAverageDirect={currentUserAverage}
+                        />
                     </TabsContent>
                 )}
 
                 <TabsContent value="spe">
-                    <StatsTab stats={group} level={"spe"} semesterId={semesterId} ues={ues} graph={graphStats}/>
+                    <StatsTab
+                        stats={group}
+                        level={"spe"}
+                        semesterId={semesterId}
+                        ues={ues}
+                        graph={graphStats}
+                        currentUserId={userId.toString()}
+                        semester={semester}
+                        academicYear={academicYear}
+                        userAverageDirect={currentUserAverage}
+                    />
                 </TabsContent>
 
                 <TabsContent value="filiere">
-                    <StatsTab stats={spe} level={"filiere"} semesterId={semesterId} ues={ues} graph={graphStats}/>
+                    <StatsTab
+                        stats={spe}
+                        level={"filiere"}
+                        semesterId={semesterId}
+                        ues={ues}
+                        graph={graphStats}
+                        currentUserId={userId.toString()}
+                        semester={semester}
+                        academicYear={academicYear}
+                        userAverageDirect={currentUserAverage}
+                    />
                 </TabsContent>
 
                 <TabsContent value="cursus">
-                    <StatsTab stats={overall} level={"cursus"} semesterId={semesterId} ues={ues} graph={graphStats}/>
+                    <StatsTab
+                        stats={overall}
+                        level={"cursus"}
+                        semesterId={semesterId}
+                        ues={ues}
+                        graph={graphStats}
+                        currentUserId={userId.toString()}
+                        semester={semester}
+                        academicYear={academicYear}
+                        userAverageDirect={currentUserAverage}
+                    />
                 </TabsContent>
             </Tabs>
         </Fragment>

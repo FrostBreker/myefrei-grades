@@ -5,8 +5,11 @@ import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 
 interface StatsCardProps {
     stats: UserGroupStats | null
+    currentUserId?: string
+    semester?: number
+    academicYear?: string
 }
-function StatsLeaderboard({stats}: StatsCardProps) {
+function StatsLeaderboard({stats, currentUserId, semester, academicYear}: StatsCardProps) {
     if (!stats || !stats.studentRank || !stats.userAverage || !stats.groupAverage) {
         return <SkeletonLeaderboardStats />;
     }
@@ -18,7 +21,13 @@ function StatsLeaderboard({stats}: StatsCardProps) {
             )}
             {/*Leaderboard per users*/}
             {stats.studentRankings && stats.studentRankings.length > 0 && (
-                <Leaderboard data={stats.studentRankings} isUser={true}/>
+                <Leaderboard
+                    data={stats.studentRankings}
+                    isUser={true}
+                    currentUserId={currentUserId}
+                    semester={semester}
+                    academicYear={academicYear}
+                />
             )}
         </div>
     );

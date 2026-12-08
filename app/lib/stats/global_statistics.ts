@@ -11,6 +11,12 @@ import {calculateUEStats} from "@lib/stats/ue_ranking";
 import {calculateModuleStats} from "@lib/stats/module_ranking";
 import {CalculateUserGroupGraphStats, CalculateUserGroupStats} from "@lib/stats/group_stats";
 import {computeUEAndModuleStats} from "@lib/stats/subject_stats";
+import {
+    estimateRankFromAverages,
+    evaluateCohortReliability,
+    getUserModerationMap,
+    toUserReliabilityInfo
+} from "@lib/stats/reliability";
 
 const GRADES_STATS_COLLECTION = 'gradesStats';
 
@@ -159,8 +165,16 @@ export async function ConstructGlobalStatisticsDocument(fetchOpts: FetchStatisti
         return null;
     }
 
-    // Get averages for all valid semesters
-    const averages: number[] = getAveragesArray(validSemesters);
+    // Apply reliability filtering (active grade completion + anomaly detection + admin moderation)
+    const moderationMap = await getUserModerationMap(validSemesters.map(sem => sem.userId));
+    const reliabilityResult = evaluateCohortReliability(validSemesters, moderationMap);
+    const rankedSemesters = reliabilityResult.eligibleSemesters;
+    if (rankedSemesters.length === 0) {
+        return null;
+    }
+
+    // Get averages for all eligible semesters
+    const averages: number[] = getAveragesArray(rankedSemesters);
     if (averages.length === 0) {
         return null;
     }
@@ -173,16 +187,16 @@ export async function ConstructGlobalStatisticsDocument(fetchOpts: FetchStatisti
     const numberOfStudents = averages.length;
 
     // Calculate group and student rankings
-    const groupRankings: GroupRankDB[] | null = await calculateGroupRankings(validSemesters, isCursus);
-    const studentRankings: UserRankDB[] | null = await calculateStudentRankings(validSemesters, isCursus);
+    const groupRankings: GroupRankDB[] | null = await calculateGroupRankings(rankedSemesters, isCursus);
+    const studentRankings: UserRankDB[] | null = await calculateStudentRankings(rankedSemesters, isCursus);
 
     if (groupRankings === null || studentRankings === null) {
         return null;
     }
 
     // Calculate UE and module statistics
-    const ueStats: ObjectStatsDB[] | null = !isCursus ? await calculateUEStats(validSemesters) : null;
-    const moduleStats: ObjectStatsDB[] | null = !isCursus ? await calculateModuleStats(validSemesters) : null;
+    const ueStats: ObjectStatsDB[] | null = !isCursus ? await calculateUEStats(rankedSemesters) : null;
+    const moduleStats: ObjectStatsDB[] | null = !isCursus ? await calculateModuleStats(rankedSemesters) : null;
 
     if (!isCursus && (ueStats === null || moduleStats === null)) {
         return null;
@@ -204,6 +218,7 @@ export async function ConstructGlobalStatisticsDocument(fetchOpts: FetchStatisti
         studentRankings: studentRankings,
         ue: ueStats ?? [],
         modules: moduleStats ?? [],
+        reliabilitySummary: reliabilityResult.summary,
     };
 }
 
@@ -315,13 +330,60 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
     });
 
 
+    // Evaluate live reliability for this user against their filiere cohort
+    const filiereSemesters = await GetUsersSemester({
+        name: userSemester.filiere,
+        semester,
+        academicYear,
+        isCursus: false,
+    });
+    const validFiliereSemesters = (filiereSemesters ?? []).filter(
+        (s) => s.average !== null && s.average !== undefined
+    );
+    const cohortForEval = validFiliereSemesters.some(
+        (s) => s.userId.toString() === userId.toString()
+    )
+        ? validFiliereSemesters
+        : [...validFiliereSemesters, userSemester];
+
+    const moderationMap = await getUserModerationMap(cohortForEval.map((s) => s.userId));
+    const cohortEval = evaluateCohortReliability(cohortForEval, moderationMap);
+    const userEval = cohortEval.evaluations.get(userId.toString());
+
+    let userReliability = undefined;
+    if (userEval) {
+        let estimatedRankIfIncluded = undefined;
+        if (!userEval.isEligibleForRanking && userSemester.average !== null && userSemester.average !== undefined) {
+            const speRanks = speGlobalStats.lastRanking.studentRankings;
+            const branchAverages = hasBranch
+                ? speRanks.filter((r) => r.group === branchGroupName).map((r) => r.average)
+                : [];
+            const groupAverages = speRanks
+                .filter((r) => r.spe === userSemester.groupe)
+                .map((r) => r.average);
+            const speAverages = speRanks.map((r) => r.average);
+            const overallAverages = overallGlobalStats.lastRanking.studentRankings.map((r) => r.average);
+
+            estimatedRankIfIncluded = {
+                branch: hasBranch ? estimateRankFromAverages(userSemester.average, branchAverages) : null,
+                group: estimateRankFromAverages(userSemester.average, groupAverages),
+                spe: estimateRankFromAverages(userSemester.average, speAverages),
+                overall: estimateRankFromAverages(userSemester.average, overallAverages),
+            };
+        }
+        userReliability = toUserReliabilityInfo(userEval, estimatedRankIfIncluded);
+    }
+
     return {
         userId: userId.toString(),
         semester,
+        userAverageDirect: userSemester.average ?? null,
         branch: branchStats,
         group: groupStats,
         spe: speStats,
         overall: cursusStats,
+        reliability: userReliability,
+        cohortReliability: speGlobalStats.lastRanking.reliabilitySummary ?? cohortEval.summary,
     }
 }
 

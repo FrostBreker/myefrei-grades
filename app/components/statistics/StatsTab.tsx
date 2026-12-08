@@ -13,9 +13,13 @@ interface StatsTabProps {
     semesterId: string
     ues: UE[]
     graph: UserGraphData | null
+    currentUserId?: string
+    semester?: number
+    academicYear?: string
+    userAverageDirect?: number | null
 }
 
-function StatsTab({stats, level, semesterId, ues, graph}: StatsTabProps) {
+function StatsTab({stats, level, semesterId, ues, graph, currentUserId, semester, academicYear, userAverageDirect}: StatsTabProps) {
     let type: "branch" | "group" | "spe" | "overall";
     switch (level) {
         case "branch":
@@ -33,12 +37,17 @@ function StatsTab({stats, level, semesterId, ues, graph}: StatsTabProps) {
     }
     return (
         <div className="space-y-4">
-            <UserStatsHeader stats={stats} level={level} />
+            <UserStatsHeader stats={stats} level={level} userAverageDirect={userAverageDirect} />
             <StatsGraph graphData={graph} type={type} />
             {level !== "cursus" && stats?.ueStats && stats.ueStats.length > 0 && (
                 <SubjectComparisonChart ueStats={stats.ueStats}/>
             )}
-            <StatsLeaderboard stats={stats} />
+            <StatsLeaderboard
+                stats={stats}
+                currentUserId={currentUserId}
+                semester={semester}
+                academicYear={academicYear}
+            />
             {level !== "cursus" && <UEList ues={ues} ueStats={stats?.ueStats} semesterId={semesterId}/>}
         </div>
     );
