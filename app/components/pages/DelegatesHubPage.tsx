@@ -24,6 +24,7 @@ import DelegateTemplatesTab from "@components/delegates/DelegateTemplatesTab";
 import DelegateTeamTab from "@components/delegates/DelegateTeamTab";
 import DelegateModerationTab from "@components/delegates/DelegateModerationTab";
 import DelegateOfficialRankingsTab from "@components/delegates/DelegateOfficialRankingsTab";
+import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
 
 interface DelegatesHubPageProps {
     userId: string;
@@ -187,11 +188,20 @@ export default function DelegatesHubPage({
 
                     <TabsContent value="requests">
                         <Card>
-                            <CardHeader>
-                                <CardTitle className="text-base">Suivi de mes requêtes</CardTitle>
-                                <CardDescription>
-                                    Modifications de semestres verrouillés, soumissions de classements officiels et demandes de parcours.
-                                </CardDescription>
+                            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div>
+                                    <CardTitle className="text-base">Suivi de mes requêtes</CardTitle>
+                                    <CardDescription>
+                                        Modifications de semestres verrouillés, soumissions de classements officiels et demandes de parcours.
+                                    </CardDescription>
+                                </div>
+                                <RequestNewPathDialog
+                                    triggerLabel="Demander un nouveau parcours"
+                                    triggerVariant="outline"
+                                    onSubmitted={() => {
+                                        void loadMyRequests();
+                                    }}
+                                />
                             </CardHeader>
                             <CardContent>
                                 {loadingRequests ? (

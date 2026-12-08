@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -144,11 +145,15 @@ export default function DelegateTemplatesTab({
         initDraftFromTemplate(currentTemplate, semNum);
     };
 
-    const isLockedForDelegate = useMemo(() => {
+    const isSemesterActuallyLocked = useMemo(() => {
         if (!currentTemplate) return false;
-        if (isAdmin) return false;
         return Boolean(currentTemplate.semesterLockStatus?.[selectedSemesterNum]);
-    }, [currentTemplate, selectedSemesterNum, isAdmin]);
+    }, [currentTemplate, selectedSemesterNum]);
+
+    const isLockedForDelegate = useMemo(() => {
+        if (isAdmin) return false;
+        return isSemesterActuallyLocked;
+    }, [isSemesterActuallyLocked, isAdmin]);
 
     const updateUE = (ueId: string, patch: Partial<UE>) => {
         setDraftSemester((prev) =>
@@ -410,8 +415,19 @@ export default function DelegateTemplatesTab({
     if (templates.length === 0) {
         return (
             <Card>
-                <CardContent className="py-12 text-center text-muted-foreground">
-                    Aucun template accessible sur votre périmètre pour le moment.
+                <CardContent className="py-12 text-center text-muted-foreground space-y-3">
+                    <p>
+                        {isAdmin
+                            ? "Aucun template trouvé pour votre promotion actuelle."
+                            : "Aucun template accessible sur votre périmètre pour le moment."}
+                    </p>
+                    {isAdmin && (
+                        <Button variant="outline" size="sm" asChild>
+                            <Link href="/admin/year-templates">
+                                Gérer tous les templates dans l&apos;admin
+                            </Link>
+                        </Button>
+                    )}
                 </CardContent>
             </Card>
         );
@@ -470,6 +486,11 @@ export default function DelegateTemplatesTab({
                             <Badge variant="outline" className="border-amber-500 text-amber-600 gap-1 py-1">
                                 <Lock className="h-3.5 w-3.5" />
                                 Semestre verrouillé · Validation admin requise
+                            </Badge>
+                        ) : isAdmin && isSemesterActuallyLocked ? (
+                            <Badge variant="outline" className="border-amber-500 text-amber-600 gap-1 py-1">
+                                <Lock className="h-3.5 w-3.5" />
+                                Verrouillé (délégués → requête) · Édition directe Admin
                             </Badge>
                         ) : (
                             <Badge variant="outline" className="border-emerald-500 text-emerald-600 gap-1 py-1">

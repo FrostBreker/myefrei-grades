@@ -3,11 +3,16 @@ import { ObjectId } from "mongodb";
 import { authOptions } from "@api/auth/[...nextauth]/route";
 import clientPromise from "@lib/mongodb";
 import {
+    AcademicProfileDB,
     AcademicYearTemplate,
     Branch,
     SemesterData,
 } from "@lib/grades/types";
-import { isTemplateSemesterLocked } from "@lib/grades/utils";
+import {
+    getCurrentAcademicYear,
+    isAcademicYearLocked,
+    isTemplateSemesterLocked,
+} from "@lib/grades/utils";
 import {
     DelegateRole,
     DelegateRoleDB,
@@ -27,6 +32,7 @@ export interface GovernanceContext {
     isPromoLeadAny: boolean;
     promoScopes: PromoScope[];
     groupScopes: GroupScope[];
+    personalPromoScope: PromoScope | null;
 }
 
 export function serializeDelegateRole(
@@ -63,6 +69,31 @@ export function matchesPromoScope(a: PromoScope, b: PromoScope): boolean {
 
 export function matchesGroupScope(a: GroupScope, b: GroupScope): boolean {
     return matchesPromoScope(a, b) && a.groupe === b.groupe;
+}
+
+/**
+ * Promo scopes shown to an admin inside the Delegate Hub (/delegates),
+ * scoped to their own active promo (like a regular delegate) rather than all promos globally.
+ */
+export function getDelegateHubPromoScopes(ctx: GovernanceContext): PromoScope[] {
+    if (!ctx.isAdmin) {
+        return ctx.promoScopes;
+    }
+
+    const activeMap = new Map<string, PromoScope>();
+
+    if (ctx.personalPromoScope) {
+        const p = ctx.personalPromoScope;
+        activeMap.set(`${p.academicYear}::${p.cursus}::${p.filiere}`, p);
+    }
+
+    for (const p of ctx.promoScopes) {
+        if (!isAcademicYearLocked(p.academicYear)) {
+            activeMap.set(`${p.academicYear}::${p.cursus}::${p.filiere}`, p);
+        }
+    }
+
+    return Array.from(activeMap.values());
 }
 
 /**
@@ -165,11 +196,40 @@ export async function getGovernanceContext(): Promise<GovernanceContext | null> 
     const userIdObj = user._id as ObjectId;
     const isAdmin = user.role === "admin";
 
-    const roleDocs = await db
-        .collection<DelegateRoleDB>(ROLES_COLLECTION)
-        .find({ userId: userIdObj, active: true })
-        .sort({ "scope.academicYear": -1, createdAt: -1 })
-        .toArray();
+    const [roleDocs, academicProfile] = await Promise.all([
+        db
+            .collection<DelegateRoleDB>(ROLES_COLLECTION)
+            .find({ userId: userIdObj, active: true })
+            .sort({ "scope.academicYear": -1, createdAt: -1 })
+            .toArray(),
+        db
+            .collection<AcademicProfileDB>("academicProfiles")
+            .findOne({ userId: userIdObj }, { projection: { paths: 1 } }),
+    ]);
+
+    let personalPromoScope: PromoScope | null = null;
+    if (academicProfile?.paths && academicProfile.paths.length > 0) {
+        const currentYear = getCurrentAcademicYear();
+        const currentYearPaths = academicProfile.paths.filter(
+            (p) => p.academicYear === currentYear
+        );
+        const preferred =
+            currentYearPaths.find((p) => p.isActive) ??
+            currentYearPaths[0] ??
+            [...academicProfile.paths].sort((a, b) => {
+                const cmp = b.academicYear.localeCompare(a.academicYear);
+                if (cmp !== 0) return cmp;
+                return Number(Boolean(b.isActive)) - Number(Boolean(a.isActive));
+            })[0];
+
+        if (preferred) {
+            personalPromoScope = {
+                academicYear: preferred.academicYear,
+                cursus: preferred.cursus,
+                filiere: preferred.filiere,
+            };
+        }
+    }
 
     const roles = roleDocs.map((doc) => serializeDelegateRole(doc));
 
@@ -204,6 +264,7 @@ export async function getGovernanceContext(): Promise<GovernanceContext | null> 
         isPromoLeadAny: isAdmin || promoMap.size > 0,
         promoScopes: Array.from(promoMap.values()),
         groupScopes: Array.from(groupMap.values()),
+        personalPromoScope,
     };
 }
 

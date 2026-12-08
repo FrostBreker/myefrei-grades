@@ -30,12 +30,14 @@ interface RequestNewPathDialogProps {
     triggerLabel?: string;
     triggerVariant?: "outline" | "ghost" | "link" | "secondary" | "default";
     triggerSize?: "sm" | "default";
+    onSubmitted?: () => void;
 }
 
 export default function RequestNewPathDialog({
     triggerLabel = "Mon parcours n'existe pas ? Demander son ajout",
     triggerVariant = "outline",
     triggerSize = "sm",
+    onSubmitted,
 }: RequestNewPathDialogProps) {
     const [open, setOpen] = useState(false);
     const [cursus, setCursus] = useState<Cursus>("PGE");
@@ -115,6 +117,7 @@ export default function RequestNewPathDialog({
             setSyllabusNotes("");
             setVolunteerAsDelegate(false);
             await loadMyPathRequests();
+            onSubmitted?.();
         } catch {
             toast.error("Erreur réseau");
         } finally {
