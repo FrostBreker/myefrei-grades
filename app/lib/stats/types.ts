@@ -119,6 +119,25 @@ export interface UEWithModulesStats extends SubjectStatSummary {
     modules: SubjectStatSummary[];
 }
 
+export interface DistributionBucket {
+    label: string;
+    min: number;
+    max: number;
+    count: number;
+    percent: number;
+}
+
+export interface CohortDistributionStats {
+    buckets: DistributionBucket[];
+    q1: number;
+    median: number;
+    q3: number;
+    p90: number;
+    min: number;
+    max: number;
+    betterThanPercent: number | null;
+}
+
 export interface UserGroupStats {
     groupName: string;
     semester: number;
@@ -130,6 +149,7 @@ export interface UserGroupStats {
     studentRankings: Rank[] | []; // Top 10 students in the group
     groupRankings: Rank[] | []; // Top 10 groups in the same branch or group
     ueStats?: UEWithModulesStats[]; // Per-UE and per-module stats for this level
+    distribution?: CohortDistributionStats | null;
 }
 
 export interface Rank {

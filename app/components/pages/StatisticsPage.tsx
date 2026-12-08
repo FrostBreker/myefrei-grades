@@ -7,7 +7,7 @@ import {UserDB} from "@lib/user/types";
 import {GetGlobalStatistics, GetGlobalStatisticsEvolution} from "@lib/stats/global_statistics";
 import {getUserSemesters} from "@lib/grades/semesterService";
 import {UE, UserSemester} from "@lib/grades/types";
-import {getDisplaySemesterLabel, getLatestActiveSemester} from "@lib/grades/utils";
+import {getDisplaySemesterLabel, getDisplaySemesterShortLabel, getLatestActiveSemester} from "@lib/grades/utils";
 import {Card, CardContent} from "@/components/ui/card";
 import {Button} from "@/components/ui/button";
 import Link from "next/link";
@@ -21,6 +21,7 @@ import {SkeletonStatsGraph} from "@components/statistics/StatsGraph";
 import {SkeletonLeaderboardStats} from "@components/statistics/StatsLeaderboard";
 import {SkeletonUEList} from "@components/statistics/ModulesList";
 import {ReliabilityBanner} from "@components/statistics/ReliabilityBanner";
+import {MultiSemesterEvolutionChart, SemesterTimelinePoint} from "@components/statistics/MultiSemesterEvolutionChart";
 
 export type UserSemestersFormated = {
     _id: string;
@@ -92,6 +93,25 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
     const originalSemester = userSemesters.find(sem => sem._id.toString() === currentSemester._id);
     const ues: UE[] = originalSemester ? getUEs(originalSemester).ues : [];
 
+    const timelinePoints: SemesterTimelinePoint[] = [...userSemesters]
+        .filter((sem): sem is UserSemester & { average: number } => sem.average !== null && !Number.isNaN(sem.average))
+        .sort((a, b) => {
+            const yearCmp = a.academicYear.localeCompare(b.academicYear);
+            if (yearCmp !== 0) return yearCmp;
+            return a.semester - b.semester;
+        })
+        .map((sem) => ({
+            id: sem._id.toString(),
+            shortLabel: `${getDisplaySemesterShortLabel(sem.filiere, sem.semester)} (${sem.filiere})`,
+            fullLabel: getDisplaySemesterLabel(sem.filiere, sem.semester),
+            filiere: `${sem.filiere} ${sem.groupe}`,
+            academicYear: sem.academicYear,
+            average: Number(sem.average.toFixed(2)),
+            ectsObtained: sem.ectsObtained ?? 0,
+            totalECTS: sem.totalECTS ?? 0,
+            isCurrent: sem._id.toString() === currentSemester._id,
+        }));
+
 
     return (
         <div className="min-h-screen bg-background py-4 md:py-8">
@@ -118,6 +138,11 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
                 <Suspense key={currentSemester._id} fallback={<SkeletonStatsContent/>}>
                     <StatsContent userId={user._id} semester={currentSemester.semester} academicYear={currentSemester.academicYear} semesterId={currentSemester._id} ues={ues}/>
                 </Suspense>
+
+                {/* Multi-semester progression timeline */}
+                {timelinePoints.length >= 2 && (
+                    <MultiSemesterEvolutionChart points={timelinePoints} />
+                )}
             </div>
         </div>
     )
