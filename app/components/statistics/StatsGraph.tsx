@@ -26,14 +26,27 @@ const GROUP_COLORS   = [
     "#14b8a6", "#f97316", "#8b5cf6",
 ];
 
-function CustomTooltip({active, payload, label}: any) {
+interface TooltipPayloadItem {
+    dataKey?: string | number;
+    color?: string;
+    name?: string;
+    value?: number | string;
+}
+
+interface CustomTooltipProps {
+    active?: boolean;
+    payload?: TooltipPayloadItem[];
+    label?: Date | string | number;
+}
+
+function CustomTooltip({active, payload, label}: CustomTooltipProps) {
     if (!active || !payload?.length) return null;
     return (
         <div className="bg-background border border-border rounded-lg shadow-xl p-3 text-xs space-y-1 min-w-40">
             <p className="font-semibold text-muted-foreground mb-2">
                 {label instanceof Date ? label.toLocaleDateString("fr-FR", {month: "short", year: "numeric"}) : String(label)}
             </p>
-            {payload.map((entry: any) => (
+            {payload.map((entry: TooltipPayloadItem) => (
                 <div key={entry.dataKey} className="flex items-center justify-between gap-4">
                     <span className="flex items-center gap-1.5">
                         <span className="inline-block w-2 h-2 rounded-full" style={{background: entry.color}}/>

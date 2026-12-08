@@ -60,15 +60,14 @@ export default function AdminUsersPage() {
         totalPages: 0,
     });
 
-    const fetchUsers = useCallback(async () => {
-        setLoading(true);
+    const loadUsers = useCallback(async (pageNum: number, limitNum: number, searchTerm: string) => {
         try {
             const params = new URLSearchParams({
-                page: pagination.page.toString(),
-                limit: pagination.limit.toString(),
+                page: pageNum.toString(),
+                limit: limitNum.toString(),
             });
-            if (search) {
-                params.append("search", search);
+            if (searchTerm) {
+                params.append("search", searchTerm);
             }
 
             const response = await fetch(`/api/admin/users?${params}`);
@@ -83,11 +82,20 @@ export default function AdminUsersPage() {
         } finally {
             setLoading(false);
         }
-    }, [pagination.page, pagination.limit, search]);
+    }, []);
 
     useEffect(() => {
-        fetchUsers();
-    }, [fetchUsers]);
+        let cancelled = false;
+        const run = async () => {
+            if (!cancelled) {
+                await loadUsers(pagination.page, pagination.limit, search);
+            }
+        };
+        void run();
+        return () => {
+            cancelled = true;
+        };
+    }, [loadUsers, pagination.page, pagination.limit, search]);
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();

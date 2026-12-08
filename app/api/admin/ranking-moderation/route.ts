@@ -4,10 +4,7 @@ import clientPromise from "@lib/mongodb";
 import { requestAdminCheck } from "@lib/api/request_check";
 import { UserSemesterDB } from "@lib/grades/types";
 import { UserRankingStatus } from "@lib/user/types";
-import {
-    evaluateCohortReliability,
-    getUserModerationMap
-} from "@lib/stats/reliability";
+import { evaluateCohortReliability } from "@lib/stats/reliability";
 import {
     ConstructGlobalStatisticsDocument,
     UpdateLastGlobalStatistics
@@ -38,17 +35,17 @@ export async function GET(request: NextRequest) {
             if (academicYearFilter) semQuery.academicYear = academicYearFilter;
             if (filiereFilter) semQuery.filiere = filiereFilter;
 
-            const allSemesters = await db
-                .collection<UserSemesterDB>(USER_SEMESTERS_COLLECTION)
-                .find(semQuery)
-                .sort({ academicYear: -1, semester: -1 })
-                .toArray();
-
-            // Fetch open reports
-            const openReports = await db
-                .collection(REPORTS_COLLECTION)
-                .find({ status: "open" })
-                .toArray();
+            const [allSemesters, openReports] = await Promise.all([
+                db
+                    .collection<UserSemesterDB>(USER_SEMESTERS_COLLECTION)
+                    .find(semQuery)
+                    .sort({ academicYear: -1, semester: -1 })
+                    .toArray(),
+                db
+                    .collection(REPORTS_COLLECTION)
+                    .find({ status: "open" })
+                    .toArray(),
+            ]);
 
             const reportsByKey = new Map<string, { count: number; reasons: string[] }>();
             for (const r of openReports) {
@@ -86,7 +83,12 @@ export async function GET(request: NextRequest) {
                 .toArray();
 
             const userMap = new Map(users.map((u) => [u._id.toString(), u]));
-            const moderationMap = await getUserModerationMap(uniqueUserIds);
+            const moderationMap = new Map<string, UserRankingStatus>();
+            for (const u of users) {
+                if (u.rankingStatus) {
+                    moderationMap.set(u._id.toString(), u.rankingStatus as UserRankingStatus);
+                }
+            }
 
             // Group semesters by (academicYear, semester, filiere) to run cohort reliability evaluation
             const cohorts = new Map<string, UserSemesterDB[]>();

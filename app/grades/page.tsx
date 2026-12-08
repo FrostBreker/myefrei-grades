@@ -1,5 +1,3 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "@api/auth/[...nextauth]/route";
 import { redirect } from "next/navigation";
 import { Metadata } from "next";
 import GradesPage from "@components/pages/GradesPage";
@@ -7,9 +5,7 @@ import { getAcademicProfile } from "@lib/grades/profileService";
 import { getUserSemesters } from "@lib/grades/semesterService";
 import { getStudentOfficialRankingsForPaths } from "@lib/grades/officialRankingService";
 import clientPromise from "@lib/mongodb";
-import { UserDB } from "@lib/user/types";
-import {checkIfProfileComplete} from "@lib/user/checkIfProfileComplete";
-import {checkIfEmailVerified} from "@lib/user/checkIfEmailVerified";
+import { requireAuthenticatedUser } from "@lib/user/requireAuth";
 
 export const metadata: Metadata = {
     title: "Mes Notes - MyEFREI Grades",
@@ -17,34 +13,9 @@ export const metadata: Metadata = {
 };
 
 export default async function Grades() {
-    const session = await getServerSession(authOptions);
+    const { session, user } = await requireAuthenticatedUser();
 
-    if (!session || !session.user?.email) {
-        redirect("/");
-    }
-
-    // Get user from database
-    const client = await clientPromise;
-    const db = client.db();
-    const user = await db.collection<UserDB>('users').findOne({ email: session.user.email });
-
-    if (!user) {
-        redirect("/");
-    }
-
-    // Check if user has completed onboarding (has personal info)
-    const isProfileComplete = checkIfProfileComplete(user);
-    if (!isProfileComplete) {
-        redirect("/onboarding");
-    }
-
-    // Check if user has verified their EFREI email
-    const isEmailVerified = checkIfEmailVerified(user);
-    if (!isEmailVerified) {
-        redirect("/verify-email");
-    }
-
-    // Get profile and semesters server-side
+    // Get profile server-side
     const profile = await getAcademicProfile(user._id.toString());
 
     // If no profile or no paths, redirect to setup
@@ -52,17 +23,49 @@ export default async function Grades() {
         redirect("/setup");
     }
 
-    const [semesters, rankingsByPath] = await Promise.all([
+    const client = await clientPromise;
+    const db = client.db();
+
+    const pathFilters = profile.paths.map((p) => ({
+        cursus: p.cursus,
+        filiere: p.filiere,
+        groupe: p.groupe,
+        academicYear: p.academicYear,
+    }));
+
+    const [semesters, rankingsByPath, templates] = await Promise.all([
         getUserSemesters(user._id.toString()),
-        getStudentOfficialRankingsForPaths(profile.paths, user.studentNumber)
+        getStudentOfficialRankingsForPaths(profile.paths, user.studentNumber),
+        pathFilters.length > 0
+            ? db
+                  .collection("academicYearTemplates")
+                  .find(
+                      { $or: pathFilters },
+                      { projection: { cursus: 1, filiere: 1, groupe: 1, academicYear: 1, branches: 1 } }
+                  )
+                  .toArray()
+            : Promise.resolve([]),
     ]);
+
+    const branchesByPath: Record<string, string[]> = {};
+    for (const p of profile.paths) {
+        const key = `${p.cursus}::${p.filiere}::${p.groupe}::${p.academicYear}`;
+        branchesByPath[key] = [];
+    }
+    for (const tpl of templates) {
+        const key = `${tpl.cursus}::${tpl.filiere}::${tpl.groupe}::${tpl.academicYear}`;
+        if (Array.isArray(tpl.branches)) {
+            branchesByPath[key] = tpl.branches;
+        }
+    }
 
     return (
         <GradesPage
             initialProfile={profile}
             initialSemesters={semesters}
             initialRankingsByPath={rankingsByPath}
-            userEmail={session.user.email}
+            initialBranchesByPath={branchesByPath}
+            userEmail={session.user?.email || user.email}
         />
     );
 }

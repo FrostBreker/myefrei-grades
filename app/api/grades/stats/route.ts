@@ -16,7 +16,6 @@ export async function GET(request: Request) {
                     {status: 401}
                 );
             }
-            console.log(request.url);
             const {searchParams} = new URL(request.url);
             const semesterId = searchParams.get('semesterId');
 
@@ -32,6 +31,13 @@ export async function GET(request: Request) {
                 return NextResponse.json(
                     {error: "Semestre non trouvé"},
                     {status: 404}
+                );
+            }
+
+            if (semester.userEmail && session.user.email && semester.userEmail !== session.user.email) {
+                return NextResponse.json(
+                    {error: "Accès refusé"},
+                    {status: 403}
                 );
             }
 

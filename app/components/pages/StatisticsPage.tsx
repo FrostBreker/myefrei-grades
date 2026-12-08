@@ -1,5 +1,3 @@
-"use server";
-
 import {Fragment, Suspense} from "react";
 import {BarChart3, Target} from "lucide-react";
 import {StatisticsSemesterSelector, StatisticsSemesterSelectorFallbackSkeleton} from "@components/statistics/SemesterSelector";
@@ -127,18 +125,19 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
 
 // Component to display the main stats content with summary card and tabs for each level (group, specialty, branch, overall)
 async function StatsContent({userId, academicYear, semester, semesterId, ues}: { userId: ObjectId, academicYear: string, semester: number, semesterId: string, ues: UE[] }) {
-    // Fetch stats for the current semester
-    const stats: UserStats | null = await GetGlobalStatistics({
-        userId,
-        semester,
-        academicYear,
-    });
-
-    const graphStats: UserGraphData | null = await GetGlobalStatisticsEvolution({
-        userId,
-        semester,
-        academicYear,
-    })
+    // Fetch stats and evolution graph in parallel
+    const [stats, graphStats]: [UserStats | null, UserGraphData | null] = await Promise.all([
+        GetGlobalStatistics({
+            userId,
+            semester,
+            academicYear,
+        }),
+        GetGlobalStatisticsEvolution({
+            userId,
+            semester,
+            academicYear,
+        }),
+    ]);
 
     if (!stats || !stats.semester) {
         return <UnAvailableStatsContent/>;

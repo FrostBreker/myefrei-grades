@@ -8,7 +8,9 @@ export async function GET(request: NextRequest) {
     return instrumentApiRoute('admin/users/GET', async () => {
         try {
             const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            if (!isAuthorized) {
+                return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
+            }
 
         const { searchParams } = new URL(request.url);
         const search = searchParams.get("search") || "";
@@ -33,16 +35,16 @@ export async function GET(request: NextRequest) {
             };
         }
 
-        // Récupérer les utilisateurs
-        const users = await db.collection('users')
-            .find(query)
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(limit)
-            .toArray();
-
-        // Compter le total pour la pagination
-        const total = await db.collection('users').countDocuments(query);
+        // Récupérer les utilisateurs et le total en parallèle
+        const [users, total] = await Promise.all([
+            db.collection('users')
+                .find(query)
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limit)
+                .toArray(),
+            db.collection('users').countDocuments(query),
+        ]);
 
         // Récupérer les profils académiques pour chaque utilisateur (userId est un ObjectId)
         const userObjectIds = users.map(u => new ObjectId(u._id));

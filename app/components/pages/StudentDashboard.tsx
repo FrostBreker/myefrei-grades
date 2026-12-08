@@ -158,6 +158,7 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
             userId: new ObjectId(user._id),
             semester: activeSemester.semester,
             academicYear: activeSemester.academicYear,
+            includeLeaderboards: false,
         });
     } catch (error) {
         console.error("Dashboard stats fetch error:", error);

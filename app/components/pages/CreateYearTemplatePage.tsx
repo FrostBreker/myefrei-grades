@@ -38,6 +38,10 @@ const GRADE_TYPES: { value: GradeType; label: string }[] = [
     { value: "AUTRE", label: "Autre" }
 ];
 
+function generateTempId(prefix: string): string {
+    return `${prefix}_${Date.now()}`;
+}
+
 export default function CreateYearTemplatePage() {
     const router = useRouter();
     const [submitting, setSubmitting] = useState(false);
@@ -65,7 +69,7 @@ export default function CreateYearTemplatePage() {
     // UE Management for S1
     const addUES1 = () => {
         const newUE: UE = {
-            id: `UE_S1_${Date.now()}`,
+            id: generateTempId("UE_S1"),
             name: "",
             code: "",
             ects: 0,
@@ -89,7 +93,7 @@ export default function CreateYearTemplatePage() {
     // UE Management for S2
     const addUES2 = () => {
         const newUE: UE = {
-            id: `UE_S2_${Date.now()}`,
+            id: generateTempId("UE_S2"),
             name: "",
             code: "",
             ects: 0,
@@ -114,7 +118,7 @@ export default function CreateYearTemplatePage() {
     // Module Management
     const addModule = (semesterNum: 1 | 2, ueIndex: number) => {
         const newModule: ModuleType = {
-            id: `MOD_S${semesterNum}_${Date.now()}`,
+            id: generateTempId(`MOD_S${semesterNum}`),
             name: "",
             code: "",
             coefficient: 1,

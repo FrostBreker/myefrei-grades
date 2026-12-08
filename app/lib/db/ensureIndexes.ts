@@ -1,0 +1,86 @@
+import { Db } from "mongodb";
+
+declare global {
+    var _mongoIndexesEnsured: Promise<void> | undefined;
+}
+
+/**
+ * Ensures critical MongoDB indexes exist once per server process.
+ * Idempotent: MongoDB treats creating an existing index as a no-op.
+ * Runs in the background so it never blocks cold-start requests.
+ */
+export function ensureMongoIndexes(db: Db): Promise<void> {
+    if (global._mongoIndexesEnsured) {
+        return global._mongoIndexesEnsured;
+    }
+
+    const promise = (async () => {
+        try {
+            await Promise.all([
+                // users
+                db.collection("users").createIndex({ email: 1 }, { background: true }),
+                db.collection("users").createIndex({ studentNumber: 1 }, { background: true, sparse: true }),
+                db.collection("users").createIndex({ rankingStatus: 1 }, { background: true, sparse: true }),
+
+                // userSemesters
+                db.collection("userSemesters").createIndex(
+                    { userId: 1, academicYear: -1, semester: 1 },
+                    { background: true }
+                ),
+                db.collection("userSemesters").createIndex(
+                    { filiere: 1, semester: 1, academicYear: 1, updatedAt: -1 },
+                    { background: true }
+                ),
+                db.collection("userSemesters").createIndex(
+                    { cursus: 1, semester: 1, academicYear: 1, updatedAt: -1 },
+                    { background: true }
+                ),
+                db.collection("userSemesters").createIndex(
+                    { templateId: 1 },
+                    { background: true }
+                ),
+
+                // gradesStats
+                db.collection("gradesStats").createIndex(
+                    { name: 1, semester: 1, academicYear: 1, date: -1 },
+                    { background: true }
+                ),
+
+                // academicProfiles
+                db.collection("academicProfiles").createIndex(
+                    { userId: 1 },
+                    { background: true }
+                ),
+
+                // academicYearTemplates
+                db.collection("academicYearTemplates").createIndex(
+                    { cursus: 1, filiere: 1, groupe: 1, academicYear: 1 },
+                    { background: true }
+                ),
+
+                // officialRankings
+                db.collection("officialRankings").createIndex(
+                    { cursus: 1, filiere: 1, academicYear: 1 },
+                    { background: true }
+                ),
+
+                // rankingReports
+                db.collection("rankingReports").createIndex(
+                    { reportedUserId: 1, academicYear: 1, semester: 1 },
+                    { background: true }
+                ),
+                db.collection("rankingReports").createIndex(
+                    { reporterUserId: 1, reportedUserId: 1, academicYear: 1, semester: 1 },
+                    { background: true }
+                ),
+            ]);
+        } catch (error) {
+            // Never crash app startup if index creation encounters a transient error
+            console.error("[MongoDB] Index creation warning:", error);
+            global._mongoIndexesEnsured = undefined;
+        }
+    })();
+
+    global._mongoIndexesEnsured = promise;
+    return promise;
+}

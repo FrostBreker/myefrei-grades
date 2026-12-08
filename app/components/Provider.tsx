@@ -11,7 +11,7 @@ import {NuqsAdapter} from "nuqs/adapters/next/app";
 export default function Provider({children}: Readonly<{ children: ReactNode }>) {
     return (
         <NuqsAdapter>
-            <SessionProvider>
+            <SessionProvider refetchOnWindowFocus={false}>
                 <ThemeProvider
                     attribute="class"
                     defaultTheme="system"

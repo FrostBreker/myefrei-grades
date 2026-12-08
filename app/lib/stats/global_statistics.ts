@@ -1,4 +1,4 @@
-import {GroupRankDB, ObjectStatsDB, PlottingData, RankingDB, UserGraphData, UserGroupGraphData, UserGroupStats, UserRankDB, UserStats} from "@lib/stats/types";
+import {PlottingData, RankingDB, UserGraphData, UserGroupGraphData, UserStats} from "@lib/stats/types";
 import clientPromise from "@lib/mongodb";
 import {Document, ObjectId, WithId} from "mongodb";
 import {UserSemesterDB} from "@lib/grades/types";
@@ -70,11 +70,17 @@ export async function getAllGlobalStatistics(fetchOpts: FetchStatisticsOPTS): Pr
     const client = await clientPromise;
     const db = client.db();
 
-    const documents = db.collection(GRADES_STATS_COLLECTION).find({
-        name: fetchOpts.name,
-        semester: fetchOpts.semester,
-        academicYear: fetchOpts.academicYear,
-    });
+    const documents = db.collection(GRADES_STATS_COLLECTION).find(
+        {
+            name: fetchOpts.name,
+            semester: fetchOpts.semester,
+            academicYear: fetchOpts.academicYear,
+        },
+        {
+            projection: { ue: 0, modules: 0 },
+            sort: { date: 1 },
+        }
+    );
 
     if (!documents) {
         return null
@@ -186,17 +192,17 @@ export async function ConstructGlobalStatisticsDocument(fetchOpts: FetchStatisti
     const max = Math.max(...averages);
     const numberOfStudents = averages.length;
 
-    // Calculate group and student rankings
-    const groupRankings: GroupRankDB[] | null = await calculateGroupRankings(rankedSemesters, isCursus);
-    const studentRankings: UserRankDB[] | null = await calculateStudentRankings(rankedSemesters, isCursus);
+    // Calculate group, student, UE, and module rankings in parallel
+    const [groupRankings, studentRankings, ueStats, moduleStats] = await Promise.all([
+        calculateGroupRankings(rankedSemesters, isCursus),
+        calculateStudentRankings(rankedSemesters, isCursus),
+        !isCursus ? calculateUEStats(rankedSemesters) : Promise.resolve(null),
+        !isCursus ? calculateModuleStats(rankedSemesters) : Promise.resolve(null),
+    ]);
 
     if (groupRankings === null || studentRankings === null) {
         return null;
     }
-
-    // Calculate UE and module statistics
-    const ueStats: ObjectStatsDB[] | null = !isCursus ? await calculateUEStats(rankedSemesters) : null;
-    const moduleStats: ObjectStatsDB[] | null = !isCursus ? await calculateModuleStats(rankedSemesters) : null;
 
     if (!isCursus && (ueStats === null || moduleStats === null)) {
         return null;
@@ -224,7 +230,7 @@ export async function ConstructGlobalStatisticsDocument(fetchOpts: FetchStatisti
 
 // Get the global statistics for a given name, semester and academic year. If there are no statistics, return null.
 export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): Promise<UserStats | null> {
-    const {semester, academicYear, userId} = fetchOpts;
+    const {semester, academicYear, userId, includeLeaderboards = true} = fetchOpts;
     if (!userId || !semester || !academicYear) {
         return null;
     }
@@ -234,19 +240,26 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         return null;
     }
 
-    const overallGlobalStats = await getLastGlobalStatistics({
-        name: userSemester.cursus,
-        semester,
-        academicYear,
-        isCursus: true,
-    });
-
-    const speGlobalStats = await getLastGlobalStatistics({
-        name: userSemester.filiere,
-        semester,
-        academicYear,
-        isCursus: false,
-    });
+    const [overallGlobalStats, speGlobalStats, filiereSemesters] = await Promise.all([
+        getLastGlobalStatistics({
+            name: userSemester.cursus,
+            semester,
+            academicYear,
+            isCursus: true,
+        }),
+        getLastGlobalStatistics({
+            name: userSemester.filiere,
+            semester,
+            academicYear,
+            isCursus: false,
+        }),
+        GetUsersSemester({
+            name: userSemester.filiere,
+            semester,
+            academicYear,
+            isCursus: false,
+        }),
+    ]);
 
     if (!overallGlobalStats || !overallGlobalStats.lastRanking) {
         return null;
@@ -260,14 +273,55 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
     const branchGroupName = hasBranch ? userSemester.branch : userSemester.groupe;
     const branchType = hasBranch ? 'branch' : 'groupe';
 
-    const branchStats: UserGroupStats | null = await CalculateUserGroupStats({
-        groupName: branchGroupName,
-        type: branchType,
-        previousRankings: speGlobalStats.previousRanking,
-        currentRankings: speGlobalStats.lastRanking,
-        userId: userId,
-        hasBranch: true
-    });
+    const validFiliereSemesters = (filiereSemesters ?? []).filter(
+        (s) => s.average !== null && s.average !== undefined
+    );
+    const cohortForEval = validFiliereSemesters.some(
+        (s) => s.userId.toString() === userId.toString()
+    )
+        ? validFiliereSemesters
+        : [...validFiliereSemesters, userSemester];
+
+    const [branchStats, groupStats, speStats, cursusStats, moderationMap] = await Promise.all([
+        CalculateUserGroupStats({
+            groupName: branchGroupName,
+            type: branchType,
+            previousRankings: speGlobalStats.previousRanking,
+            currentRankings: speGlobalStats.lastRanking,
+            userId: userId,
+            hasBranch: true,
+            includeLeaderboards,
+        }),
+        CalculateUserGroupStats({
+            groupName: userSemester.groupe ?? null,
+            type: 'groupe',
+            previousRankings: speGlobalStats.previousRanking,
+            currentRankings: speGlobalStats.lastRanking,
+            userId: userId,
+            hasBranch,
+            includeLeaderboards,
+        }),
+        CalculateUserGroupStats({
+            groupName: userSemester.filiere,
+            type: 'filiere',
+            previousRankings: speGlobalStats.previousRanking,
+            currentRankings: speGlobalStats.lastRanking,
+            userId: userId,
+            hasBranch,
+            includeLeaderboards,
+        }),
+        CalculateUserGroupStats({
+            groupName: userSemester.cursus,
+            type: 'cursus',
+            previousRankings: overallGlobalStats.previousRanking,
+            currentRankings: overallGlobalStats.lastRanking,
+            userId: userId,
+            hasBranch,
+            includeLeaderboards,
+        }),
+        getUserModerationMap(cohortForEval.map((s) => s.userId)),
+    ]);
+
     if (branchStats) {
         branchStats.ueStats = computeUEAndModuleStats({
             ues: userSemester.ues,
@@ -280,14 +334,6 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         });
     }
 
-    const groupStats: UserGroupStats | null = await CalculateUserGroupStats({
-        groupName: userSemester.groupe ?? null,
-        type: 'groupe',
-        previousRankings: speGlobalStats.previousRanking,
-        currentRankings: speGlobalStats.lastRanking,
-        userId: userId,
-        hasBranch
-    });
     if (groupStats) {
         groupStats.ueStats = computeUEAndModuleStats({
             ues: userSemester.ues,
@@ -300,14 +346,6 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         });
     }
 
-    const speStats: UserGroupStats | null = await CalculateUserGroupStats({
-        groupName: userSemester.filiere,
-        type: 'filiere',
-        previousRankings: speGlobalStats.previousRanking,
-        currentRankings: speGlobalStats.lastRanking,
-        userId: userId,
-        hasBranch
-    });
     if (speStats) {
         speStats.ueStats = computeUEAndModuleStats({
             ues: userSemester.ues,
@@ -320,33 +358,6 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         });
     }
 
-    const cursusStats: UserGroupStats | null = await CalculateUserGroupStats({
-        groupName: userSemester.cursus,
-        type: 'cursus',
-        previousRankings: overallGlobalStats.previousRanking,
-        currentRankings: overallGlobalStats.lastRanking,
-        userId: userId,
-        hasBranch
-    });
-
-
-    // Evaluate live reliability for this user against their filiere cohort
-    const filiereSemesters = await GetUsersSemester({
-        name: userSemester.filiere,
-        semester,
-        academicYear,
-        isCursus: false,
-    });
-    const validFiliereSemesters = (filiereSemesters ?? []).filter(
-        (s) => s.average !== null && s.average !== undefined
-    );
-    const cohortForEval = validFiliereSemesters.some(
-        (s) => s.userId.toString() === userId.toString()
-    )
-        ? validFiliereSemesters
-        : [...validFiliereSemesters, userSemester];
-
-    const moderationMap = await getUserModerationMap(cohortForEval.map((s) => s.userId));
     const cohortEval = evaluateCohortReliability(cohortForEval, moderationMap);
     const userEval = cohortEval.evaluations.get(userId.toString());
 
@@ -399,19 +410,20 @@ export async function GetGlobalStatisticsEvolution(fetchOpts: FetchStatisticsUse
         return null;
     }
 
-    const globalStatsFiliere = await getAllGlobalStatistics({
-        name: userSemester.filiere,
-        semester,
-        academicYear,
-        isCursus: false,
-    });
-
-    const globalStatsCursus = await getAllGlobalStatistics({
-        name: userSemester.cursus,
-        semester,
-        academicYear,
-        isCursus: true,
-    });
+    const [globalStatsFiliere, globalStatsCursus] = await Promise.all([
+        getAllGlobalStatistics({
+            name: userSemester.filiere,
+            semester,
+            academicYear,
+            isCursus: false,
+        }),
+        getAllGlobalStatistics({
+            name: userSemester.cursus,
+            semester,
+            academicYear,
+            isCursus: true,
+        }),
+    ]);
 
     const xAxisTime: Date[] = globalStatsFiliere ? globalStatsFiliere.map(stats => stats.date) : [];
     const userAverage: PlottingData = constructUserAverageEvolutionData(globalStatsFiliere, userId.toString());

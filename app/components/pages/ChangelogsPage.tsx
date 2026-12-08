@@ -61,7 +61,51 @@ export function ChangelogsPage() {
     };
 
     useEffect(() => {
-        fetchReleases();
+        let cancelled = false;
+        const loadReleases = async () => {
+            try {
+                const response = await fetch(
+                    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
+                    {
+                        headers: {
+                            Accept: "application/vnd.github.v3+json",
+                        },
+                    }
+                );
+
+                if (cancelled) return;
+
+                if (!response.ok) {
+                    if (response.status === 404) {
+                        setError("Repository non trouvé");
+                    } else if (response.status === 403) {
+                        setError("Limite d'API atteinte. Réessayez plus tard.");
+                    } else {
+                        setError("Erreur lors de la récupération des releases");
+                    }
+                    setLoading(false);
+                    return;
+                }
+
+                const data: GitHubRelease[] = await response.json();
+                if (!cancelled) {
+                    setReleases(data);
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    setError(err instanceof Error ? err.message : "Une erreur est survenue");
+                }
+            } finally {
+                if (!cancelled) {
+                    setLoading(false);
+                }
+            }
+        };
+
+        void loadReleases();
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     const formatDate = (dateString: string) => {

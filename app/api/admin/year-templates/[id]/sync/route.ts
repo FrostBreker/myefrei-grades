@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {getYearTemplateById} from "@lib/grades/yearTemplateService";
-import {getSemesterById, syncUserSemestersWithYearTemplate} from "@lib/grades/semesterService";
+import {syncUserSemestersWithYearTemplate} from "@lib/grades/semesterService";
 import {requestAdminCheck} from "@lib/api/request_check";
 import {instrumentApiRoute, noticeError, recordCustomEvent} from "@lib/newrelic";
 import {updateSemesterGlobalStats} from "@api/grades/semesters/route";

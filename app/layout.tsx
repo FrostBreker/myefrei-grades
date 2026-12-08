@@ -30,23 +30,16 @@ let browserTimingHeader = '';
 
 if (shouldInjectNewRelic && typeof window === 'undefined') {
     try {
-        // Dynamic require to avoid loading during build
+        // Dynamic require to avoid loading during build; never block module startup waiting for collector
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const newrelic = require('newrelic');
 
-        // Check if agent is connected
-        if (newrelic.agent?.collector?.isConnected?.() === false) {
-            // Wait for connection with timeout
-            await Promise.race([
-                new Promise<void>(resolve => newrelic.agent.on('connected', () => resolve())),
-                new Promise<void>(resolve => setTimeout(resolve, 5000)) // 5s timeout
-            ]);
+        if (newrelic.agent?.collector?.isConnected?.() !== false) {
+            browserTimingHeader = newrelic.getBrowserTimingHeader({
+                hasToRemoveScriptWrapper: true,
+                allowTransactionlessInjection: true
+            }) || '';
         }
-
-        browserTimingHeader = newrelic.getBrowserTimingHeader({
-            hasToRemoveScriptWrapper: true,
-            allowTransactionlessInjection: true
-        }) || '';
     } catch {
         // New Relic not available during build - this is expected
         browserTimingHeader = '';
