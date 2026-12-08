@@ -1235,6 +1235,37 @@ export default function MobilityPage() {
                                                 {dest.refNotes}
                                             </p>
 
+                                            {dest.rankBands2029 && (
+                                                <div className="space-y-1">
+                                                    <div className="text-[10px] text-muted-foreground flex justify-between">
+                                                        <span>Répartition par rang (Promo 2029)</span>
+                                                        {dest.placed2029 !== undefined && (
+                                                            <span>
+                                                                {dest.placed2029} placés {dest.quotaReached2029 ? "· Quota atteint" : dest.remaining2029 ? `· ${dest.remaining2029} restantes` : ""}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="grid grid-cols-4 gap-1 text-center text-[10px] tabular-nums">
+                                                        <div className="rounded bg-muted/60 py-1">
+                                                            <div className="text-muted-foreground">1–100</div>
+                                                            <div className="font-bold">{dest.rankBands2029.r1_100}</div>
+                                                        </div>
+                                                        <div className="rounded bg-muted/60 py-1">
+                                                            <div className="text-muted-foreground">101–200</div>
+                                                            <div className="font-bold">{dest.rankBands2029.r101_200}</div>
+                                                        </div>
+                                                        <div className="rounded bg-muted/60 py-1">
+                                                            <div className="text-muted-foreground">201–300</div>
+                                                            <div className="font-bold">{dest.rankBands2029.r201_300}</div>
+                                                        </div>
+                                                        <div className="rounded bg-muted/60 py-1">
+                                                            <div className="text-muted-foreground">301+</div>
+                                                            <div className="font-bold">{dest.rankBands2029.r301_plus}</div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+
                                             <div className="flex items-center justify-between pt-1 border-t border-border/60 gap-2">
                                                 <div className="flex flex-wrap items-center gap-1.5">
                                                     {ev && (

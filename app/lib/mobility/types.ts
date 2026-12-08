@@ -30,6 +30,17 @@ export interface MobilityDestination {
     refAverage2029: number;
     refRankMin: number;
     refRankMax: number;
+    refMaxAvg2029?: number;
+    refMinAvg2029?: number;
+    placed2029?: number;
+    remaining2029?: number;
+    quotaReached2029?: boolean;
+    rankBands2029?: {
+        r1_100: number;
+        r101_200: number;
+        r201_300: number;
+        r301_plus: number;
+    };
     refNotes: string;
     updatedAt?: string;
 }

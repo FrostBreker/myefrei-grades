@@ -65,6 +65,12 @@ function serializeDestination(doc: MobilityDestinationDB): MobilityDestination {
         refAverage2029: doc.refAverage2029,
         refRankMin: doc.refRankMin,
         refRankMax: doc.refRankMax,
+        refMaxAvg2029: doc.refMaxAvg2029,
+        refMinAvg2029: doc.refMinAvg2029,
+        placed2029: doc.placed2029,
+        remaining2029: doc.remaining2029,
+        quotaReached2029: doc.quotaReached2029,
+        rankBands2029: doc.rankBands2029,
         refNotes: doc.refNotes,
         updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
     };
