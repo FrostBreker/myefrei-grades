@@ -3,6 +3,7 @@ import {getUserBySession, User} from "@lib/user/getUserBySession";
 import {NextRequest} from "next/server";
 import {authOptions} from "@api/auth/[...nextauth]/route";
 import HomePage from "@components/pages/HomePage";
+import StudentDashboard from "@components/pages/StudentDashboard";
 
 export default async function Home(request: NextRequest) {
     // Fetch user data server-side if session exists
@@ -12,5 +13,9 @@ export default async function Home(request: NextRequest) {
         initialUserData = await getUserBySession(session, request);
     }
 
-    return <HomePage initialUserData={initialUserData} />;
+    if (initialUserData) {
+        return <StudentDashboard user={initialUserData} />;
+    }
+
+    return <HomePage initialUserData={null} />;
 }
