@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/alert";
 import {Plus, Trash2, Shield, Loader2, X, ArrowLeft, Save, AlertCircle, RefreshCw} from "lucide-react";
 import {UE, Module as ModuleType, GradeEntry, GradeType, SemesterData, AcademicYearTemplate} from "@lib/grades/types";
+import {getDisplaySemesterLabel} from "@lib/grades/utils";
 import Link from "next/link";
 
 const GRADE_TYPES: { value: GradeType; label: string }[] = [
@@ -316,7 +317,7 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
             const totalECTS_S1 = uesS1.reduce((sum, ue) => sum + ue.ects, 0);
             semesters.push({
                 semester: 1,
-                name: "Semestre 1",
+                name: getDisplaySemesterLabel(filiere, 1),
                 ues: uesS1,
                 totalECTS: totalECTS_S1
             });
@@ -353,7 +354,7 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
             const totalECTS_S2 = uesS2.reduce((sum, ue) => sum + ue.ects, 0);
             semesters.push({
                 semester: 2,
-                name: "Semestre 2",
+                name: getDisplaySemesterLabel(filiere, 2),
                 ues: uesS2,
                 totalECTS: totalECTS_S2
             });
@@ -453,7 +454,7 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
                             htmlFor={`semester-${semesterNum}`}
                             className="text-xl font-bold cursor-pointer"
                         >
-                            Définir Semestre {semesterNum}
+                            Définir {getDisplaySemesterLabel(filiere, semesterNum)}
                         </label>
                         {isDefined && (
                             <Badge variant="secondary">

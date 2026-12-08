@@ -9,6 +9,7 @@ import {UserDB} from "@lib/user/types";
 import {GetGlobalStatistics, GetGlobalStatisticsEvolution} from "@lib/stats/global_statistics";
 import {getUserSemesters} from "@lib/grades/semesterService";
 import {UE, UserSemester} from "@lib/grades/types";
+import {getDisplaySemesterLabel, getLatestActiveSemester} from "@lib/grades/utils";
 import {Card, CardContent} from "@/components/ui/card";
 import {Button} from "@/components/ui/button";
 import Link from "next/link";
@@ -28,11 +29,11 @@ export type UserSemestersFormated = {
     semester: number;
     academicYear: string;
 }
-// Format semesters for dropdown selector with readable names (e.g. "Semestre 1 - P1 PMP (2023-2024)")
+// Format semesters for dropdown selector with readable names (e.g. "Semestre 3 - P2 PMP (2026-2027)")
 const formattedSemesters = (semesters: UserSemester[]): UserSemestersFormated[] => {
     return semesters.map(sem => ({
         _id: sem._id.toString(),
-        name: `${sem.name} - ${sem.filiere} ${sem.groupe} (${sem.academicYear})`,
+        name: `${getDisplaySemesterLabel(sem.filiere, sem.semester)} - ${sem.filiere} ${sem.groupe} (${sem.academicYear})`,
         semester: sem.semester,
         academicYear: sem.academicYear,
     }));
@@ -86,23 +87,7 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
             redirect("/grades");
         }
     } else {
-        if (semesters.length > 1) {
-            const dateNow = new Date();
-            // Try to find the most recent semester that is not in the future
-            const pastSemesters = semesters.filter(sem => {
-                const [startYear, endYear] = sem.academicYear.split("-").map(Number);
-                // Assuming semester 1 starts in September and semester 2 starts in February
-                const semesterStartDate = sem.semester === 1 ? new Date(startYear, 8, 1) : new Date(endYear, 1, 1);
-                return semesterStartDate <= dateNow;
-            });
-            if (pastSemesters.length > 0) {
-                currentSemester = pastSemesters[0];
-            } else {
-                currentSemester = semesters[0];
-            }
-        } else {
-            currentSemester = semesters[0];
-        }
+        currentSemester = getLatestActiveSemester(semesters) ?? semesters[0];
     }
 
     const originalSemester = userSemesters.find(sem => sem._id.toString() === currentSemester._id);

@@ -5,22 +5,30 @@ import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
 import {BookOpen, Edit, Eye, Lock} from "lucide-react";
 import {Module, UserSemester} from "@lib/grades/types";
-import {resolveGradeEntryValue} from "@lib/grades/utils";
+import {
+    getDisplaySemesterLabel,
+    getDisplaySemesterNumber,
+    resolveGradeEntryValue
+} from "@lib/grades/utils";
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select";
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "@/components/ui/dialog";
 
 type Props = {
     semester: UserSemester | undefined;
     semNumber: number;
+    filiere?: string;
     setEditingSemester: (semester: UserSemester) => void;
     branches?: string[]; // Liste des branches disponibles pour ce semestre
     selectedBranch?: string; // Branche sélectionnée pour ce semestre
     onBranchChange?: (branch: string) => void; // Callback lors du changement de branche
 };
 
-function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [], selectedBranch = "", onBranchChange}: Props) {
+function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, branches = [], selectedBranch = "", onBranchChange}: Props) {
     const [showBranchDialog, setShowBranchDialog] = useState(false);
     const [tempSelectedBranch, setTempSelectedBranch] = useState(selectedBranch || "");
+    const resolvedFiliere = filiere ?? semester?.filiere;
+    const displaySemNumber = getDisplaySemesterNumber(resolvedFiliere, semNumber);
+    const displaySemLabel = getDisplaySemesterLabel(resolvedFiliere, semNumber);
 
     // Ouvrir automatiquement la popup si des branches sont disponibles mais aucune n'est sélectionnée (sauf si verrouillé)
     useEffect(() => {
@@ -49,7 +57,7 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                     <DialogHeader>
                         <DialogTitle>Sélection du groupe</DialogTitle>
                         <DialogDescription>
-                            Veuillez sélectionner votre groupe pour le semestre {semNumber}. Cette information est nécessaire pour afficher vos notes correctement.
+                            Veuillez sélectionner votre groupe pour le semestre {displaySemNumber}. Cette information est nécessaire pour afficher vos notes correctement.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="py-4">
@@ -81,7 +89,7 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                     <CardHeader>
                         <div className="flex items-center justify-between">
                             <CardTitle className="text-lg">
-                                {semester.name}
+                                {displaySemLabel}
                             </CardTitle>
                             {semester.average !== null ? (
                                 <Badge
@@ -228,9 +236,9 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                 <Card className="border-2 border-dashed">
                     <CardContent className="p-12 text-center">
                         <BookOpen className="h-16 w-16 mx-auto mb-4 text-muted-foreground"/>
-                        <h3 className="text-xl font-bold mb-2">📚 Semestre {semNumber} non défini</h3>
+                        <h3 className="text-xl font-bold mb-2">📚 {displaySemLabel} non défini</h3>
                         <p className="text-muted-foreground">
-                            Le semestre {semNumber} n&apos;est pas encore disponible pour ce parcours.
+                            Le semestre {displaySemNumber} n&apos;est pas encore disponible pour ce parcours.
                             <br/>
                             Il sera automatiquement ajouté quand l&apos;administration le définira.
                         </p>

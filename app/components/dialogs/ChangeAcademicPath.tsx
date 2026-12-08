@@ -6,7 +6,7 @@ import {Badge} from "@/components/ui/badge";
 import {Card, CardContent} from "@/components/ui/card";
 import {AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle} from "@/components/ui/alert-dialog";
 import {AcademicPath} from "@lib/grades/types";
-import {isAcademicYearLocked} from "@lib/grades/utils";
+import {getDisplaySemesterShortLabel, isAcademicYearLocked} from "@lib/grades/utils";
 import {TemplateOption} from "@components/client_types/templates";
 import {loadAvailableTemplates} from "@components/client_functions/templates";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -201,14 +201,14 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
                                                                 )}
                                                                 <div className="flex gap-2 mt-2">
                                                                     {option.hasS1 ? (
-                                                                        <Badge className="bg-green-500 text-xs">S1 ✓</Badge>
+                                                                        <Badge className="bg-green-500 text-xs">{getDisplaySemesterShortLabel(option.filiere, 1)} ✓</Badge>
                                                                     ) : (
-                                                                        <Badge variant="outline" className="text-xs text-muted-foreground">S1 ✕</Badge>
+                                                                        <Badge variant="outline" className="text-xs text-muted-foreground">{getDisplaySemesterShortLabel(option.filiere, 1)} ✕</Badge>
                                                                     )}
                                                                     {option.hasS2 ? (
-                                                                        <Badge className="bg-blue-500 text-xs">S2 ✓</Badge>
+                                                                        <Badge className="bg-blue-500 text-xs">{getDisplaySemesterShortLabel(option.filiere, 2)} ✓</Badge>
                                                                     ) : (
-                                                                        <Badge variant="outline" className="text-xs text-muted-foreground">S2 ✕</Badge>
+                                                                        <Badge variant="outline" className="text-xs text-muted-foreground">{getDisplaySemesterShortLabel(option.filiere, 2)} ✕</Badge>
                                                                     )}
                                                                 </div>
                                                             </div>

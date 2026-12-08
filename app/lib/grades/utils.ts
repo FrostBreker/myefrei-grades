@@ -223,6 +223,108 @@ export function generateSemesterCode(
 }
 
 /**
+ * Map a filiere to its starting semester offset (0-based):
+ * - Year 1 (P1, L1, B1) -> offset 0 -> S1 / S2
+ * - Year 2 (P2, L2, B2) -> offset 2 -> S3 / S4
+ * - Year 3 (I1, ING1, L3, B3) -> offset 4 -> S5 / S6
+ * - Year 4 (I2, ING2, M1) -> offset 6 -> S7 / S8
+ * - Year 5 (I3, ING3, M2) -> offset 8 -> S9 / S10
+ */
+const FILIERE_SEMESTER_OFFSET: Record<string, number> = {
+    P1: 0,
+    L1: 0,
+    B1: 0,
+    P2: 2,
+    L2: 2,
+    B2: 2,
+    I1: 4,
+    ING1: 4,
+    L3: 4,
+    B3: 4,
+    I2: 6,
+    ING2: 6,
+    M1: 6,
+    I3: 8,
+    ING3: 8,
+    M2: 8,
+};
+
+/**
+ * Get the display semester number for a given filiere and in-year semester (1 or 2).
+ * Example: ("P2", 1) -> 3, ("P2", 2) -> 4.
+ */
+export function getDisplaySemesterNumber(
+    filiere: string | undefined | null,
+    semester: number
+): number {
+    const normalized = (filiere || "").trim().toUpperCase();
+    const offset = FILIERE_SEMESTER_OFFSET[normalized] ?? 0;
+    return offset + semester;
+}
+
+/**
+ * Get the short display label for a semester (e.g. "S3", "S4" for P2).
+ */
+export function getDisplaySemesterShortLabel(
+    filiere: string | undefined | null,
+    semester: number
+): string {
+    return `S${getDisplaySemesterNumber(filiere, semester)}`;
+}
+
+/**
+ * Get the full display label for a semester (e.g. "Semestre 3", "Semestre 4" for P2).
+ */
+export function getDisplaySemesterLabel(
+    filiere: string | undefined | null,
+    semester: number
+): string {
+    return `Semestre ${getDisplaySemesterNumber(filiere, semester)}`;
+}
+
+/**
+ * Approximate start date of a semester within an academic year "YYYY-ZZZZ".
+ * In-year semester 1 starts on September 1st of startYear; semester 2 starts on February 1st of endYear.
+ */
+export function getSemesterStartDate(academicYear: string, semester: number): Date {
+    const [startYear, endYear] = academicYear.split("-").map(Number);
+    if (Number.isNaN(startYear) || Number.isNaN(endYear)) {
+        return new Date(0);
+    }
+    return semester === 1 ? new Date(startYear, 8, 1) : new Date(endYear, 1, 1);
+}
+
+/**
+ * Sort semesters from most recent to oldest (academicYear desc, then in-year semester desc).
+ * Does not mutate the input array.
+ */
+export function sortSemestersMostRecentFirst<T extends { academicYear: string; semester: number }>(
+    semesters: T[]
+): T[] {
+    return [...semesters].sort((a, b) => {
+        const yearCmp = b.academicYear.localeCompare(a.academicYear);
+        if (yearCmp !== 0) return yearCmp;
+        return b.semester - a.semester;
+    });
+}
+
+/**
+ * Pick the most recent semester that has already started (startDate <= referenceDate),
+ * falling back to the most recent semester overall if all are in the future.
+ */
+export function getLatestActiveSemester<T extends { academicYear: string; semester: number }>(
+    semesters: T[],
+    referenceDate: Date = new Date()
+): T | undefined {
+    if (semesters.length === 0) return undefined;
+    const sorted = sortSemestersMostRecentFirst(semesters);
+    const pastOrCurrent = sorted.filter(
+        (sem) => getSemesterStartDate(sem.academicYear, sem.semester) <= referenceDate
+    );
+    return pastOrCurrent[0] ?? sorted[0];
+}
+
+/**
  * Format readable semester name
  */
 export function formatSemesterName(
@@ -231,7 +333,7 @@ export function formatSemesterName(
     groupe: string,
     semester: number
 ): string {
-    return `Semestre ${semester} - ${cursus} ${filiere} ${groupe}`;
+    return `${getDisplaySemesterLabel(filiere, semester)} - ${cursus} ${filiere} ${groupe}`;
 }
 
 /**

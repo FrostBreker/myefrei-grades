@@ -39,6 +39,7 @@ import {
     calculateUEAverage,
     calculateSemesterAverage,
     calculateSubGradesAverage,
+    getDisplaySemesterLabel,
     normalizeUEsWithSubGrades,
     resolveGradeEntryValue
 } from "@lib/grades/utils";
@@ -419,7 +420,9 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                         <span className="hidden sm:inline">Retour</span>
                     </Button>
                     <div>
-                        <h2 className="text-lg md:text-2xl font-bold">{semester.name}</h2>
+                        <h2 className="text-lg md:text-2xl font-bold">
+                            {getDisplaySemesterLabel(semester.filiere, semester.semester)}
+                        </h2>
                         <p className="text-xs md:text-sm text-muted-foreground">
                             {semester.cursus} • {semester.filiere} • {semester.groupe}
                             {semester.branch ? ` (${semester.branch})` : ""} • {semester.academicYear}

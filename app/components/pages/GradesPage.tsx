@@ -24,7 +24,7 @@ import {
     AcademicPath,
     StudentOfficialRankingView
 } from "@lib/grades/types";
-import { isAcademicYearLocked } from "@lib/grades/utils";
+import { getDisplaySemesterLabel, isAcademicYearLocked } from "@lib/grades/utils";
 import SemesterGradesEditor from "./SemesterGradesEditor";
 import GradeSemesterTab from "@components/grades/GradeSemesterTab";
 import PathAnnualSummaryCard from "@components/grades/PathAnnualSummaryCard";
@@ -310,20 +310,21 @@ export default function GradesPage({
                                     onRankingUpdated={refreshData}
                                 />
 
-                                {/* S1 and S2 tabs */}
+                                {/* Semester tabs */}
                                 <Tabs defaultValue="s1" className="space-y-6">
                                     <TabsList className="grid w-full grid-cols-2">
                                         <TabsTrigger value="s1" className="cursor-pointer">
-                                            {s1?.name || "Semestre 1"}
+                                            {getDisplaySemesterLabel(path.filiere, 1)}
                                         </TabsTrigger>
                                         <TabsTrigger value="s2" className="cursor-pointer">
-                                            {s2?.name || "Semestre 2"}
+                                            {getDisplaySemesterLabel(path.filiere, 2)}
                                         </TabsTrigger>
                                     </TabsList>
 
                                     <GradeSemesterTab
                                         semester={s1}
                                         semNumber={1}
+                                        filiere={path.filiere}
                                         setEditingSemester={setEditingSemester}
                                         branches={s1 ? semesterBranches[s1._id] : []}
                                         selectedBranch={s1 ? selectedBranches[s1._id] : ""}
@@ -335,6 +336,7 @@ export default function GradesPage({
                                     <GradeSemesterTab
                                         semester={s2}
                                         semNumber={2}
+                                        filiere={path.filiere}
                                         setEditingSemester={setEditingSemester}
                                         branches={s2 ? semesterBranches[s2._id] : []}
                                         selectedBranch={s2 ? selectedBranches[s2._id] : ""}
