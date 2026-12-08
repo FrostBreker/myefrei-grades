@@ -9,7 +9,7 @@ import {
     DialogTrigger,
 } from "@/components/ui/dialog";
 import {Button} from "@/components/ui/button";
-import {BookOpen, CheckCircle2, Loader2, Plus} from "lucide-react";
+import {BookOpen, CheckCircle2, History, Loader2, Plus} from "lucide-react";
 import {Card, CardContent} from "@/components/ui/card";
 import {Badge} from "@/components/ui/badge";
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select";
@@ -43,14 +43,25 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
         [existingPaths]
     );
 
-    const unlockedOptions = useMemo(
-        () => templateOptions.filter((opt) => !isAcademicYearLocked(opt.academicYear)),
-        [templateOptions]
+    const availableCurrentOptions = useMemo(
+        () =>
+            templateOptions
+                .filter((opt) => !isAcademicYearLocked(opt.academicYear) && !existingYears.has(opt.academicYear))
+                .sort((a, b) => b.academicYear.localeCompare(a.academicYear)),
+        [templateOptions, existingYears]
+    );
+
+    const availablePastOptions = useMemo(
+        () =>
+            templateOptions
+                .filter((opt) => isAcademicYearLocked(opt.academicYear) && !existingYears.has(opt.academicYear))
+                .sort((a, b) => b.academicYear.localeCompare(a.academicYear)),
+        [templateOptions, existingYears]
     );
 
     const availableNewYearOptions = useMemo(
-        () => unlockedOptions.filter((opt) => !existingYears.has(opt.academicYear)),
-        [unlockedOptions, existingYears]
+        () => [...availableCurrentOptions, ...availablePastOptions],
+        [availableCurrentOptions, availablePastOptions]
     );
 
     const requiresBranch = Boolean(selectedOption?.branches && selectedOption.branches.length > 0);
@@ -64,6 +75,7 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
         }
 
         setSubmitting(true);
+        const isPastYear = isAcademicYearLocked(selectedOption.academicYear);
         try {
             const response = await fetch("/api/grades/paths", {
                 method: "POST",
@@ -74,7 +86,7 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
                     groupe: selectedOption.groupe,
                     branch: requiresBranch ? selectedBranch : undefined,
                     academicYear: selectedOption.academicYear !== "Non spécifié" ? selectedOption.academicYear : undefined,
-                    setAsActive: true
+                    setAsActive: !isPastYear
                 })
             });
 
@@ -116,9 +128,9 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
             </DialogTrigger>
             <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
                 <DialogHeader>
-                    <DialogTitle>Ajouter un parcours pour une nouvelle année</DialogTitle>
+                    <DialogTitle>Ajouter une année / parcours</DialogTitle>
                     <DialogDescription>
-                        Passez à l&apos;année suivante (ex: P2) ou poursuivez en redoublement (ex: P1) tout en conservant vos années précédentes verrouillées.
+                        Passez à l&apos;année suivante (ex: P2) ou ajoutez une année précédente (ex: P1 de l&apos;an dernier) pour saisir vos notes et réconcilier votre classement officiel.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4 py-4">
@@ -129,11 +141,11 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
                         </div>
                     ) : availableNewYearOptions.length === 0 ? (
                         <div className="text-center py-8 space-y-2">
-                            {unlockedOptions.length > 0 ? (
+                            {templateOptions.length > 0 ? (
                                 <>
                                     <CheckCircle2 className="h-12 w-12 mx-auto mb-2 text-green-500"/>
                                     <p className="font-medium">
-                                        Tu as déjà un parcours configuré pour l&apos;année en cours !
+                                        Tu as déjà configuré toutes les années académiques disponibles !
                                     </p>
                                     <p className="text-sm text-muted-foreground max-w-md mx-auto">
                                         Si tu t&apos;es trompé de filière ou de spécialité sur l&apos;année actuelle, utilise le bouton « Changer mon parcours ».
@@ -143,7 +155,7 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
                                 <>
                                     <BookOpen className="h-12 w-12 mx-auto mb-2 text-muted-foreground"/>
                                     <p className="text-muted-foreground">
-                                        Aucun nouveau parcours ouvert disponible. Contactez un administrateur.
+                                        Aucun parcours disponible. Contactez un administrateur.
                                     </p>
                                 </>
                             )}
@@ -152,6 +164,7 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
                         <Fragment>
                             <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
                                 {availableNewYearOptions.map((option) => {
+                                    const isPast = isAcademicYearLocked(option.academicYear);
                                     const isSelected =
                                         selectedOption?.cursus === option.cursus &&
                                         selectedOption?.filiere === option.filiere &&
@@ -183,6 +196,12 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
                                                             <span className="text-sm text-muted-foreground">
                                                                 • Année {option.academicYear}
                                                             </span>
+                                                            {isPast && (
+                                                                <Badge variant="outline" className="text-xs gap-1 text-amber-600 dark:text-amber-400 border-amber-500/40">
+                                                                    <History className="h-3 w-3"/>
+                                                                    Année passée
+                                                                </Badge>
+                                                            )}
                                                         </div>
 
                                                         {option.branches && option.branches.length > 0 && isSelected && (

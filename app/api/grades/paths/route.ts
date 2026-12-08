@@ -92,13 +92,7 @@ export async function POST(request: Request) {
             }
 
             const targetAcademicYear = academicYear || getCurrentAcademicYear();
-
-            if (isAcademicYearLocked(targetAcademicYear)) {
-                return NextResponse.json(
-                    {error: `L'année académique ${targetAcademicYear} est clôturée et verrouillée`},
-                    {status: 403}
-                );
-            }
+            const isPastYear = isAcademicYearLocked(targetAcademicYear);
 
             const existingProfile = await getAcademicProfile(user._id.toString());
             if (existingProfile?.paths.some(p => p.academicYear === targetAcademicYear)) {
@@ -108,6 +102,12 @@ export async function POST(request: Request) {
                 );
             }
 
+            // Never override the student's current active path when adding a past academic year
+            const effectiveSetAsActive =
+                isPastYear && (existingProfile?.paths.length ?? 0) > 0
+                    ? false
+                    : Boolean(setAsActive);
+
             const profile = await addAcademicPath(
                 user._id.toString(),
                 cursus as Cursus,
@@ -115,7 +115,7 @@ export async function POST(request: Request) {
                 groupe as Groupe,
                 branch as Branch,
                 targetAcademicYear,
-                setAsActive,
+                effectiveSetAsActive,
                 session.user.email
             );
 

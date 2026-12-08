@@ -9,7 +9,6 @@ import {
 import {
     calculateSemesterAverage,
     calculateECTSObtained,
-    isAcademicYearLocked,
     isSemesterLocked,
     normalizeUEsWithSubGrades
 } from "./utils";
@@ -258,7 +257,7 @@ export async function syncUserSemestersWithYearTemplate(templateId: string): Pro
                     totalECTS: templateSemester.totalECTS,
                     average: null,
                     ectsObtained: null,
-                    locked: isAcademicYearLocked(template.academicYear),
+                    locked: false,
                     createdAt: new Date(),
                     updatedAt: new Date()
                 };

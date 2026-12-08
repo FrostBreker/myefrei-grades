@@ -17,7 +17,7 @@ import {
     TabsTrigger,
 } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { GraduationCap, Lock } from "lucide-react";
+import { CheckCircle2, GraduationCap, History, Trophy } from "lucide-react";
 import {
     UserSemester,
     AcademicProfile,
@@ -35,7 +35,9 @@ interface GradesPageProps {
     initialProfile: AcademicProfile;
     initialSemesters: UserSemester[];
     initialRankingsByPath?: Record<string, StudentOfficialRankingView | null>;
+    initialUnlinkedRankings?: StudentOfficialRankingView[];
     initialBranchesByPath?: Record<string, string[]>;
+    hasStudentNumber?: boolean;
     userEmail: string;
 }
 
@@ -47,13 +49,17 @@ export default function GradesPage({
     initialProfile,
     initialSemesters,
     initialRankingsByPath = {},
+    initialUnlinkedRankings = [],
     initialBranchesByPath = {},
+    hasStudentNumber = true,
     userEmail
 }: GradesPageProps) {
     const [profile, setProfile] = useState<AcademicProfile>(initialProfile);
     const [semesters, setSemesters] = useState<UserSemester[]>(initialSemesters);
     const [rankingsByPath, setRankingsByPath] =
         useState<Record<string, StudentOfficialRankingView | null>>(initialRankingsByPath);
+    const [unlinkedRankings, setUnlinkedRankings] =
+        useState<StudentOfficialRankingView[]>(initialUnlinkedRankings);
 
     const sortedPaths = useMemo(
         () => [...profile.paths].sort((a, b) => b.academicYear.localeCompare(a.academicYear)),
@@ -129,8 +135,13 @@ export default function GradesPage({
                 setSemesters(semestersData.semesters);
             }
 
-            if (rankingsData.success && rankingsData.rankingsByPath) {
-                setRankingsByPath(rankingsData.rankingsByPath);
+            if (rankingsData.success) {
+                if (rankingsData.rankingsByPath) {
+                    setRankingsByPath(rankingsData.rankingsByPath);
+                }
+                if (Array.isArray(rankingsData.unlinkedRankings)) {
+                    setUnlinkedRankings(rankingsData.unlinkedRankings);
+                }
             }
         } catch (error) {
             console.error("Error refreshing data:", error);
@@ -314,7 +325,7 @@ export default function GradesPage({
                                                         </span>
                                                         {locked && (
                                                             <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                                                                Clôturé
+                                                                Année passée
                                                             </Badge>
                                                         )}
                                                     </span>
@@ -333,6 +344,83 @@ export default function GradesPage({
                     </Card>
                 </div>
 
+                {/* Reconciled official rankings from past years not yet added to the student's profile */}
+                {unlinkedRankings.length > 0 && (
+                    <Card className="mb-6 border-primary/30 bg-primary/5">
+                        <CardContent className="p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <Trophy className="h-5 w-5 text-primary shrink-0" />
+                                    <span className="font-semibold text-sm md:text-base">
+                                        Classement officiel détecté ({unlinkedRankings.length > 1 ? "années précédentes" : "année précédente"})
+                                    </span>
+                                    <Badge variant="default" className="text-xs gap-1">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        Réconcilié via n° étudiant
+                                    </Badge>
+                                </div>
+                                <span className="text-xs text-muted-foreground">
+                                    Tu peux aussi ajouter ce parcours via « Ajouter une année / parcours » pour saisir tes notes détaillées.
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {unlinkedRankings.map((r) => (
+                                    <div
+                                        key={`${r.cursus}_${r.filiere}_${r.academicYear}`}
+                                        className="rounded-lg border bg-background/90 p-3 flex flex-col gap-2"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-1.5">
+                                                <Badge variant="secondary">{r.cursus}</Badge>
+                                                <Badge variant="default">{r.filiere}</Badge>
+                                                <span className="text-xs text-muted-foreground font-medium">
+                                                    {r.academicYear}
+                                                </span>
+                                            </div>
+                                            {r.juryDecision && (
+                                                <span className="text-xs font-medium text-muted-foreground">
+                                                    {r.juryDecision}
+                                                    {r.nextProgram ? ` → ${r.nextProgram}` : ""}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-2 text-center pt-1">
+                                            <div className="rounded bg-muted/40 p-2">
+                                                <div className="text-[11px] text-muted-foreground">Moyenne jury</div>
+                                                <div className="text-sm font-bold text-primary">
+                                                    {r.annualAverage !== null ? `${r.annualAverage.toFixed(2)}/20` : "-"}
+                                                </div>
+                                            </div>
+                                            <div className="rounded bg-muted/40 p-2">
+                                                <div className="text-[11px] text-muted-foreground">Rang officiel</div>
+                                                <div className="text-sm font-bold">
+                                                    {r.officialRank !== null ? `#${r.officialRank}` : "-"}
+                                                    {r.topPercent !== null && (
+                                                        <span className="ml-1 text-[11px] font-medium text-green-600 dark:text-green-400">
+                                                            (Top {r.topPercent}%)
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="rounded bg-muted/40 p-2">
+                                                <div className="text-[11px] text-muted-foreground">Position / Promo</div>
+                                                <div className="text-sm font-semibold">
+                                                    {r.realPosition && r.totalRanked
+                                                        ? `${r.realPosition}e / ${r.totalRanked}`
+                                                        : r.totalRanked
+                                                            ? `/ ${r.totalRanked}`
+                                                            : "-"}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
+
                 {/* Controlled Tabs for each path */}
                 <Tabs
                     value={currentPathId}
@@ -349,7 +437,7 @@ export default function GradesPage({
                                         value={path.id}
                                         className="cursor-pointer gap-1.5 text-xs sm:text-sm"
                                     >
-                                        {locked && <Lock className="h-3 w-3 opacity-70" />}
+                                        {locked && <History className="h-3 w-3 opacity-70" />}
                                         <span>
                                             {path.filiere} {path.groupe}
                                         </span>
@@ -372,7 +460,7 @@ export default function GradesPage({
                                     s1={s1}
                                     s2={s2}
                                     officialRanking={rankingsByPath[path.id] ?? null}
-                                    onRankingUpdated={refreshData}
+                                    hasStudentNumber={hasStudentNumber}
                                 />
 
                                 {/* Semester tabs */}

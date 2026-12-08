@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import GradesPage from "@components/pages/GradesPage";
 import { getAcademicProfile } from "@lib/grades/profileService";
 import { getUserSemesters } from "@lib/grades/semesterService";
-import { getStudentOfficialRankingsForPaths } from "@lib/grades/officialRankingService";
+import { getStudentOfficialRankingsBundle } from "@lib/grades/officialRankingService";
 import clientPromise from "@lib/mongodb";
 import { requireAuthenticatedUser } from "@lib/user/requireAuth";
 
@@ -33,9 +33,9 @@ export default async function Grades() {
         academicYear: p.academicYear,
     }));
 
-    const [semesters, rankingsByPath, templates] = await Promise.all([
+    const [semesters, rankingsBundle, templates] = await Promise.all([
         getUserSemesters(user._id.toString()),
-        getStudentOfficialRankingsForPaths(profile.paths, user.studentNumber),
+        getStudentOfficialRankingsBundle(profile.paths, user.studentNumber),
         pathFilters.length > 0
             ? db
                   .collection("academicYearTemplates")
@@ -63,8 +63,10 @@ export default async function Grades() {
         <GradesPage
             initialProfile={profile}
             initialSemesters={semesters}
-            initialRankingsByPath={rankingsByPath}
+            initialRankingsByPath={rankingsBundle.rankingsByPath}
+            initialUnlinkedRankings={rankingsBundle.unlinkedRankings}
             initialBranchesByPath={branchesByPath}
+            hasStudentNumber={Boolean(user.studentNumber?.trim())}
             userEmail={session.user?.email || user.email}
         />
     );

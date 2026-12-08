@@ -248,113 +248,113 @@ export async function deleteOfficialRankingCohort(id: string): Promise<boolean> 
     return res.deletedCount > 0;
 }
 
+function buildStudentOfficialRankingView(
+    cohort: OfficialRankingCohortDB,
+    entry: OfficialRankingEntry
+): StudentOfficialRankingView {
+    let realPosition: number | null = null;
+    let tiedCount: number | null = null;
+    let topPercent: number | null = null;
+
+    if (entry.annualAverage !== null) {
+        const avg = entry.annualAverage;
+        realPosition =
+            cohort.entries.filter((e) => e.annualAverage !== null && e.annualAverage > avg).length + 1;
+        tiedCount = cohort.entries.filter((e) => e.annualAverage === avg).length;
+        if (cohort.stats.rankedStudentsCount > 0) {
+            topPercent = Math.round((realPosition / cohort.stats.rankedStudentsCount) * 1000) / 10;
+        }
+    }
+
+    return {
+        source: "official",
+        cursus: cohort.cursus,
+        filiere: cohort.filiere,
+        academicYear: cohort.academicYear,
+        label: cohort.label,
+        sourceDocument: cohort.source,
+        annualAverage: entry.annualAverage,
+        officialRank: entry.officialRank,
+        realPosition,
+        tiedCount,
+        totalRanked: cohort.stats.rankedStudentsCount,
+        totalStudents: cohort.stats.totalStudentsCount,
+        topPercent,
+        juryDecision: entry.juryDecision,
+        nextProgram: entry.nextProgram,
+        cohortStats: cohort.stats
+    };
+}
+
 /**
- * Resolve official or manual ranking view for each of a student's academic paths.
+ * Resolve admin-published official jury rankings for a student's academic paths,
+ * plus any published official rankings matched by studentNumber for years not yet
+ * added to the student's profile (e.g. a new P2 user who was in P1 last year).
+ * Never leaks other students' studentNumbers.
+ */
+export async function getStudentOfficialRankingsBundle(
+    paths: AcademicPath[],
+    studentNumber?: string
+): Promise<{
+    rankingsByPath: Record<string, StudentOfficialRankingView | null>;
+    unlinkedRankings: StudentOfficialRankingView[];
+}> {
+    const rankingsByPath: Record<string, StudentOfficialRankingView | null> = {};
+    for (const path of paths || []) {
+        rankingsByPath[path.id] = null;
+    }
+
+    const cleanStudentNum = studentNumber?.trim() || "";
+    if (!cleanStudentNum) {
+        return { rankingsByPath, unlinkedRankings: [] };
+    }
+
+    const client = await clientPromise;
+    const db = client.db();
+
+    const cohorts = await db
+        .collection<OfficialRankingCohortDB>(OFFICIAL_RANKINGS_COLLECTION)
+        .find({ "entries.studentNumber": cleanStudentNum })
+        .sort({ academicYear: -1, cursus: 1, filiere: 1 })
+        .toArray();
+
+    const matchedCohortKeys = new Set<string>();
+    const cohortByKey = new Map<string, { cohort: OfficialRankingCohortDB; entry: OfficialRankingEntry }>();
+
+    for (const cohort of cohorts) {
+        const entry = cohort.entries.find((e) => e.studentNumber === cleanStudentNum);
+        if (!entry) continue;
+        const key = `${cohort.cursus}__${cohort.filiere}__${cohort.academicYear}`;
+        cohortByKey.set(key, { cohort, entry });
+    }
+
+    for (const path of paths || []) {
+        const key = `${path.cursus}__${path.filiere}__${path.academicYear}`;
+        const match = cohortByKey.get(key);
+        if (match) {
+            rankingsByPath[path.id] = buildStudentOfficialRankingView(match.cohort, match.entry);
+            matchedCohortKeys.add(key);
+        }
+    }
+
+    const unlinkedRankings: StudentOfficialRankingView[] = [];
+    for (const [key, match] of cohortByKey.entries()) {
+        if (!matchedCohortKeys.has(key)) {
+            unlinkedRankings.push(buildStudentOfficialRankingView(match.cohort, match.entry));
+        }
+    }
+
+    return { rankingsByPath, unlinkedRankings };
+}
+
+/**
+ * Resolve admin-published official jury ranking view for each of a student's academic paths.
  * Never leaks other students' studentNumbers.
  */
 export async function getStudentOfficialRankingsForPaths(
     paths: AcademicPath[],
     studentNumber?: string
 ): Promise<Record<string, StudentOfficialRankingView | null>> {
-    if (!paths || paths.length === 0) return {};
-
-    const client = await clientPromise;
-    const db = client.db();
-
-    const orFilters = paths.map((p) => ({
-        cursus: p.cursus,
-        filiere: p.filiere,
-        academicYear: p.academicYear
-    }));
-
-    const cohorts = await db
-        .collection<OfficialRankingCohortDB>(OFFICIAL_RANKINGS_COLLECTION)
-        .find({ $or: orFilters })
-        .toArray();
-
-    const cohortByKey = new Map<string, OfficialRankingCohortDB>();
-    for (const c of cohorts) {
-        cohortByKey.set(`${c.cursus}__${c.filiere}__${c.academicYear}`, c);
-    }
-
-    const cleanStudentNum = studentNumber?.trim() || "";
-    const result: Record<string, StudentOfficialRankingView | null> = {};
-
-    for (const path of paths) {
-        const key = `${path.cursus}__${path.filiere}__${path.academicYear}`;
-        const cohort = cohortByKey.get(key);
-
-        if (cohort && cleanStudentNum) {
-            const entry = cohort.entries.find((e) => e.studentNumber === cleanStudentNum);
-            if (entry) {
-                let realPosition: number | null = null;
-                let tiedCount: number | null = null;
-                let topPercent: number | null = null;
-
-                if (entry.annualAverage !== null) {
-                    const avg = entry.annualAverage;
-                    realPosition =
-                        cohort.entries.filter((e) => e.annualAverage !== null && e.annualAverage > avg).length + 1;
-                    tiedCount = cohort.entries.filter((e) => e.annualAverage === avg).length;
-                    if (cohort.stats.rankedStudentsCount > 0) {
-                        topPercent = Math.round((realPosition / cohort.stats.rankedStudentsCount) * 1000) / 10;
-                    }
-                }
-
-                result[path.id] = {
-                    source: "official",
-                    cursus: path.cursus,
-                    filiere: path.filiere,
-                    academicYear: path.academicYear,
-                    label: cohort.label,
-                    sourceDocument: cohort.source,
-                    annualAverage: entry.annualAverage,
-                    officialRank: entry.officialRank,
-                    realPosition,
-                    tiedCount,
-                    totalRanked: cohort.stats.rankedStudentsCount,
-                    totalStudents: cohort.stats.totalStudentsCount,
-                    topPercent,
-                    juryDecision: entry.juryDecision,
-                    nextProgram: entry.nextProgram,
-                    cohortStats: cohort.stats
-                };
-                continue;
-            }
-        }
-
-        // Fall back to student's manually entered official ranking if present
-        if (path.manualOfficialRanking) {
-            const m = path.manualOfficialRanking;
-            const totalRanked = m.totalRanked ?? cohort?.stats.rankedStudentsCount ?? null;
-            const posForPct = m.realPosition ?? m.officialRank ?? null;
-            const topPercent =
-                posForPct !== null && totalRanked && totalRanked > 0
-                    ? Math.round((posForPct / totalRanked) * 1000) / 10
-                    : null;
-
-            result[path.id] = {
-                source: "manual",
-                cursus: path.cursus,
-                filiere: path.filiere,
-                academicYear: path.academicYear,
-                label: cohort?.label,
-                annualAverage: m.annualAverage ?? null,
-                officialRank: m.officialRank ?? null,
-                realPosition: m.realPosition ?? null,
-                tiedCount: null,
-                totalRanked,
-                totalStudents: cohort?.stats.totalStudentsCount ?? null,
-                topPercent,
-                juryDecision: m.juryDecision || "",
-                nextProgram: m.nextProgram || "",
-                cohortStats: cohort?.stats
-            };
-            continue;
-        }
-
-        result[path.id] = null;
-    }
-
-    return result;
+    const { rankingsByPath } = await getStudentOfficialRankingsBundle(paths, studentNumber);
+    return rankingsByPath;
 }
