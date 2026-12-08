@@ -1,4 +1,5 @@
 import React, {Fragment, useEffect, useMemo, useState} from 'react';
+import { toast } from "@components/ui/ToastProvider";
 import {
     Dialog,
     DialogContent,
@@ -58,7 +59,7 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
     const handleAddPath = async () => {
         if (disabled || !selectedOption) return;
         if (requiresBranch && !selectedBranch) {
-            alert("Veuillez sélectionner votre classe / groupe");
+            toast.error("Veuillez sélectionner votre classe / groupe");
             return;
         }
 
@@ -83,13 +84,14 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
                 setDialogOpen(false);
                 setSelectedOption(null);
                 setSelectedBranch("");
+                toast.success("Parcours ajouté !");
                 onPathAdded();
             } else {
-                alert(`❌ Erreur : ${data.error}`);
+                toast.error(`Erreur : ${data.error}`);
             }
         } catch (error) {
             console.error("Error adding path:", error);
-            alert("❌ Erreur lors de l'ajout du parcours");
+            toast.error("Erreur lors de l'ajout du parcours");
         } finally {
             setSubmitting(false);
         }
