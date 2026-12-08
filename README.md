@@ -21,10 +21,18 @@ Application web (et PWA installable) de suivi des notes, statistiques de promo, 
 - 🌍 **Simulateur de Mobilité & Vœux ING1 (`/mobility`)** :
   - Choix d'orientation (Classique / Apprentissage), classement des vœux S5, estimation des chances par destination, recherche par pays/ville/université, filtres par probabilité d'accès et tri dynamique.
 - 📱 **PWA installable** : ajoutable sur l'écran d'accueil mobile/desktop comme une application native.
+- ➕ **Demandes de nouveaux parcours** : n'importe quel étudiant (ex. PEX, I1, nouvelle année) peut demander l'ajout de son parcours depuis `/setup` ou l'ajout de parcours, et se porter volontaire comme délégué.
 - 🔐 **Authentification sécurisée** via OAuth Google (NextAuth.js).
 
+### Pour les Délégués & Chefs de promo (`/delegates`)
+- 🏛️ **Espace Délégué dédié** (onglet **Délégué** à côté de *Mobilité*) :
+  - **Délégué titulaire (= Chef de promo)** : nomme les titulaires et suppléants de sa promo, édite les maquettes de sa promo, modère les classements/signalements de sa promo et prépare les classements officiels pour validation Admin en 1 clic.
+  - **Délégué suppléant** : édite la maquette de son groupe et peut recevoir une **co-délégation révocable** des pouvoirs de Chef de promo de la part de son titulaire.
+  - **Mode requête après verrouillage** : lorsqu'un semestre est verrouillé par un admin (ou année passée), les propositions de modification de maquette sont automatiquement soumises en requête avec résumé des diffs.
+
 ### Pour les Administrateurs (`/admin`)
-- 🛠️ **Templates d'année académique** : création, édition, versioning automatique et synchronisation vers les étudiants (structure complète `UE → Modules → Évaluations`).
+- 🏛️ **Gouvernance & Requêtes (`/admin/governance`)** : file de validation unifiée (modifications de templates verrouillés, classements officiels soumis par les chefs de promo, demandes de nouveaux parcours), nomination des Chefs de promo initiaux et journal d'audit.
+- 🛠️ **Templates d'année académique** : création, édition, versioning automatique, **verrouillage S1/S2 indépendant** et synchronisation vers les étudiants (structure complète `UE → Modules → Évaluations`).
 - 🛡️ **Modération des classements (`/admin/ranking-moderation`)** : traitement des signalements anonymes, vérification/exclusion de profils suspects.
 - 🏆 **Classements officiels jury** : import et gestion des classements officiels par parcours.
 - 👥 **Gestion des utilisateurs** et rôles administrateurs.
@@ -79,11 +87,13 @@ RESEND_API_KEY=""
 
 ```text
 app/
-├── admin/                  # Templates d'année, utilisateurs, modération classements, jury
-├── api/                    # Routes API (grades, stats, cohort-distribution, mobility, admin, auth)
+├── admin/                  # Gouvernance & requêtes, templates d'année, utilisateurs, modération, jury
+├── api/                    # Routes API (grades, stats, governance, mobility, admin, auth)
 ├── changelogs/             # Historique des mises à jour
+├── delegates/              # Espace Délégué (maquettes, équipe, modération promo, classements officiels)
 ├── components/
-│   ├── dialogs/            # Modales parcours & profil
+│   ├── delegates/          # Onglets de l'Espace Délégué
+│   ├── dialogs/            # Modales parcours, demande de parcours & profil
 │   ├── grades/             # Onglets semestres, What-If, Import MyEFREI, Export PDF/PNG
 │   ├── main_components/    # Navbar, Footer
 │   ├── mobility/           # Graphiques demande mobilité
