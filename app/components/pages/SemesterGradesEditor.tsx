@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +31,8 @@ import {
     ChevronDown,
     ChevronUp,
     RotateCcw,
-    Lock
+    Lock,
+    FlaskConical
 } from "lucide-react";
 import { UserSemester, UE, SubGradeEntry } from "@lib/grades/types";
 import {
@@ -43,11 +44,19 @@ import {
     normalizeUEsWithSubGrades,
     resolveGradeEntryValue
 } from "@lib/grades/utils";
+import {
+    CohortDistributionPayload,
+    countSimulatedDiffs,
+    estimateRankInCohort,
+    fillMissingGrades
+} from "@lib/grades/whatIf";
+import WhatIfPanel from "@components/grades/WhatIfPanel";
 
 interface SemesterGradesEditorProps {
     semester: UserSemester;
     onBack: () => void;
     onUpdate: (semester: UserSemester) => void;
+    initialSimulationMode?: boolean;
 }
 
 const getGradeTypeLabel = (type: string): string => {
@@ -65,8 +74,18 @@ const getGradeTypeLabel = (type: string): string => {
     return labels[type] || type;
 };
 
-export default function SemesterGradesEditor({ semester, onBack, onUpdate }: SemesterGradesEditorProps) {
+export default function SemesterGradesEditor({
+    semester,
+    onBack,
+    onUpdate,
+    initialSimulationMode = false
+}: SemesterGradesEditorProps) {
     const [ues, setUes] = useState<UE[]>(() => normalizeUEsWithSubGrades(semester.ues));
+    const [isSimulating, setIsSimulating] = useState<boolean>(initialSimulationMode);
+    const [simulatedUes, setSimulatedUes] = useState<UE[]>(() => normalizeUEsWithSubGrades(semester.ues));
+    const [cohortDistribution, setCohortDistribution] = useState<CohortDistributionPayload | null>(null);
+    const [cohortLoaded, setCohortLoaded] = useState(false);
+    const [loadingCohort, setLoadingCohort] = useState(false);
     const [saving, setSaving] = useState(false);
     const [hasChanges, setHasChanges] = useState(false);
     const [expandedGrades, setExpandedGrades] = useState<Record<string, boolean>>(() => {
@@ -83,11 +102,79 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
         return initial;
     });
 
+    // Fetch anonymized cohort distribution lazily when entering What-If mode
+    useEffect(() => {
+        if (!isSimulating || cohortLoaded) return;
+
+        let cancelled = false;
+        const fetchCohort = async () => {
+            setLoadingCohort(true);
+            try {
+                const res = await fetch(
+                    `/api/grades/cohort-distribution?semesterId=${encodeURIComponent(semester._id)}`
+                );
+                if (res.ok) {
+                    const data = await res.json();
+                    if (!cancelled && data.success) {
+                        setCohortDistribution(data.distribution ?? null);
+                    }
+                }
+            } catch (err) {
+                console.error("Error fetching cohort distribution:", err);
+            } finally {
+                if (!cancelled) {
+                    setLoadingCohort(false);
+                    setCohortLoaded(true);
+                }
+            }
+        };
+
+        void fetchCohort();
+        return () => {
+            cancelled = true;
+        };
+    }, [isSimulating, cohortLoaded, semester._id]);
+
+    const displayedUes = isSimulating ? simulatedUes : ues;
+    const isReadOnly = !isSimulating && Boolean(semester.locked);
+
+    const handleToggleSimulation = () => {
+        if (!isSimulating) {
+            setSimulatedUes(structuredClone(ues));
+            setIsSimulating(true);
+        } else {
+            setIsSimulating(false);
+        }
+    };
+
+    const handleResetSimulation = () => {
+        setSimulatedUes(structuredClone(ues));
+    };
+
+    const handleApplySimulationToReal = () => {
+        if (semester.locked) return;
+        setUes(structuredClone(simulatedUes));
+        setHasChanges(true);
+        setIsSimulating(false);
+    };
+
+    const handleFillMissingInSimulation = (gradeOn20: number) => {
+        setSimulatedUes((prev) => fillMissingGrades(prev, gradeOn20));
+    };
+
     const toggleExpanded = (gradeId: string) => {
         setExpandedGrades((prev) => ({ ...prev, [gradeId]: !prev[gradeId] }));
     };
 
     const updateUesState = (updater: (draft: UE[]) => void) => {
+        if (isSimulating) {
+            setSimulatedUes((prev) => {
+                const draft: UE[] = structuredClone(prev);
+                updater(draft);
+                return normalizeUEsWithSubGrades(draft);
+            });
+            return;
+        }
         setUes((prev) => {
             const draft: UE[] = structuredClone(prev);
             updater(draft);
@@ -97,8 +184,8 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
     };
 
     const handleGradeChange = (ueIndex: number, moduleIndex: number, gradeIndex: number, value: string) => {
-        if (semester.locked) return;
-        const currentGrade = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        if (isReadOnly) return;
+        const currentGrade = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
         const numValue = value === "" ? null : parseFloat(value);
 
         if (numValue !== null && (Number.isNaN(numValue) || numValue < 0 || numValue > currentGrade.maxGrade)) {
@@ -111,8 +198,8 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
     };
 
     const handleEnableSubGrades = (ueIndex: number, moduleIndex: number, gradeIndex: number) => {
-        if (semester.locked) return;
-        const target = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        if (isReadOnly) return;
+        const target = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
         const now = Date.now();
         const defaultMax = target.maxGrade || 20;
 
@@ -139,8 +226,8 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
     };
 
     const handleDisableSubGrades = (ueIndex: number, moduleIndex: number, gradeIndex: number) => {
-        if (semester.locked) return;
-        const target = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        if (isReadOnly) return;
+        const target = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
 
         updateUesState((draft) => {
             const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
@@ -152,7 +239,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
     };
 
     const handleAddSubGrade = (ueIndex: number, moduleIndex: number, gradeIndex: number) => {
-        if (semester.locked) return;
+        if (isReadOnly) return;
         updateUesState((draft) => {
             const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
             const list = g.subGrades || [];
@@ -169,8 +256,8 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
     };
 
     const handleRemoveSubGrade = (ueIndex: number, moduleIndex: number, gradeIndex: number, subIndex: number) => {
-        if (semester.locked) return;
-        const target = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        if (isReadOnly) return;
+        const target = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
         const currentLen = target.subGrades?.length || 0;
 
         if (currentLen <= 1) {
@@ -194,8 +281,8 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
         field: keyof SubGradeEntry,
         rawValue: string
     ) => {
-        if (semester.locked) return;
-        const targetSub = ues[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+        if (isReadOnly) return;
+        const targetSub = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
         if (!targetSub) return;
 
         if (field === "name") {
@@ -273,13 +360,47 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
         }
     };
 
-    const { average: semesterAverage } = calculateSemesterAverage(ues);
-    const totalECTS = ues.reduce((sum, ue) => sum + Math.max(0, ue.ects), 0);
-    const ectsObtained = ues.reduce((sum, ue) => {
-        if (ue.ects <= 0) return sum;
-        const avg = calculateUEAverage(ue);
-        return sum + (avg !== null && avg >= 10 ? ue.ects : 0);
-    }, 0);
+    const { average: realAverage } = useMemo(() => calculateSemesterAverage(ues), [ues]);
+    const { average: semesterAverage } = useMemo(
+        () => calculateSemesterAverage(displayedUes),
+        [displayedUes]
+    );
+    const totalECTS = displayedUes.reduce((sum, ue) => sum + Math.max(0, ue.ects), 0);
+    const realEctsObtained = useMemo(
+        () =>
+            ues.reduce((sum, ue) => {
+                if (ue.ects <= 0) return sum;
+                const avg = calculateUEAverage(ue);
+                return sum + (avg !== null && avg >= 10 ? ue.ects : 0);
+            }, 0),
+        [ues]
+    );
+    const ectsObtained = useMemo(
+        () =>
+            displayedUes.reduce((sum, ue) => {
+                if (ue.ects <= 0) return sum;
+                const avg = calculateUEAverage(ue);
+                return sum + (avg !== null && avg >= 10 ? ue.ects : 0);
+            }, 0),
+        [displayedUes]
+    );
+
+    const avgDelta =
+        isSimulating && semesterAverage !== null && realAverage !== null
+            ? Math.round((semesterAverage - realAverage) * 100) / 100
+            : null;
+    const ectsDelta = isSimulating ? ectsObtained - realEctsObtained : 0;
+    const simulatedDiffCount = useMemo(
+        () => (isSimulating ? countSimulatedDiffs(ues, simulatedUes) : 0),
+        [isSimulating, ues, simulatedUes]
+    );
+    const estimatedFiliereRank = useMemo(
+        () =>
+            isSimulating
+                ? estimateRankInCohort(semesterAverage, cohortDistribution?.filiere ?? null)
+                : null,
+        [isSimulating, semesterAverage, cohortDistribution]
+    );
 
     const renderSubGradesEditor = (
         ueIndex: number,
@@ -306,7 +427,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                             </Badge>
                         )}
                     </div>
-                    {!semester.locked && (
+                    {!isReadOnly && (
                         <Button
                             type="button"
                             variant="ghost"
@@ -332,7 +453,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                 onChange={(e) =>
                                     handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "name", e.target.value)
                                 }
-                                disabled={semester.locked}
+                                disabled={isReadOnly}
                                 placeholder={`Note ${subIndex + 1}`}
                                 className="h-8 text-xs flex-1 min-w-28"
                             />
@@ -346,7 +467,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                     onChange={(e) =>
                                         handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "grade", e.target.value)
                                     }
-                                    disabled={semester.locked}
+                                    disabled={isReadOnly}
                                     placeholder="-"
                                     className="w-16 sm:w-20 h-8 text-center text-xs"
                                 />
@@ -359,7 +480,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                     onChange={(e) =>
                                         handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "maxGrade", e.target.value)
                                     }
-                                    disabled={semester.locked}
+                                    disabled={isReadOnly}
                                     title="Barème de cette sous-note (ex: 20 ou 10)"
                                     className="w-14 h-8 text-center text-xs"
                                 />
@@ -374,11 +495,11 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                     onChange={(e) =>
                                         handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "coefficient", e.target.value)
                                     }
-                                    disabled={semester.locked}
+                                    disabled={isReadOnly}
                                     className="w-14 h-8 text-center text-xs"
                                 />
                             </div>
-                            {!semester.locked && (
+                            {!isReadOnly && (
                                 <Button
                                     type="button"
                                     variant="ghost"
@@ -394,7 +515,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                     ))}
                 </div>
 
-                {!semester.locked && (
+                {!isReadOnly && (
                     <Button
                         type="button"
                         variant="outline"
@@ -429,46 +550,110 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                         </p>
                     </div>
                 </div>
-                {!semester.locked && (
+                <div className="flex flex-wrap items-center gap-2">
                     <Button
-                        onClick={handleSave}
-                        disabled={saving || !hasChanges || semester.locked}
+                        type="button"
+                        variant={isSimulating ? "default" : "outline"}
                         size="default"
-                        className="w-full sm:w-auto cursor-pointer"
+                        onClick={handleToggleSimulation}
+                        className={`flex-1 sm:flex-none cursor-pointer ${
+                            isSimulating
+                                ? "bg-violet-600 hover:bg-violet-700 text-white"
+                                : "border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-500/10"
+                        }`}
                     >
-                        {saving ? (
-                            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        ) : (
-                            <Save className="h-4 w-4 mr-2" />
-                        )}
-                        Enregistrer
+                        <FlaskConical className="h-4 w-4 mr-2" />
+                        {isSimulating ? "Quitter la simulation" : "Simuler (What-If)"}
                     </Button>
-                )}
+                    {!semester.locked && !isSimulating && (
+                        <Button
+                            onClick={handleSave}
+                            disabled={saving || !hasChanges || semester.locked}
+                            size="default"
+                            className="flex-1 sm:flex-none cursor-pointer"
+                        >
+                            {saving ? (
+                                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                            ) : (
+                                <Save className="h-4 w-4 mr-2" />
+                            )}
+                            Enregistrer
+                        </Button>
+                    )}
+                </div>
             </div>
 
             {/* Summary Card */}
-            <Card>
+            <Card className={isSimulating ? "border-violet-500/40" : undefined}>
                 <CardContent className="p-4 md:p-6">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
                         <div className="text-center">
-                            <div className="text-2xl md:text-3xl font-bold text-primary">
-                                {semesterAverage !== null ? semesterAverage.toFixed(2) : "-"}
+                            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                <span
+                                    className={`text-2xl md:text-3xl font-bold ${
+                                        isSimulating ? "text-violet-600 dark:text-violet-300" : "text-primary"
+                                    }`}
+                                >
+                                    {semesterAverage !== null ? semesterAverage.toFixed(2) : "-"}
+                                </span>
+                                {avgDelta !== null && avgDelta !== 0 && (
+                                    <Badge
+                                        variant="outline"
+                                        className={`text-xs ${
+                                            avgDelta > 0
+                                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                                : "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30"
+                                        }`}
+                                    >
+                                        {avgDelta > 0 ? `+${avgDelta.toFixed(2)}` : avgDelta.toFixed(2)}
+                                    </Badge>
+                                )}
                             </div>
-                            <div className="text-xs md:text-sm text-muted-foreground">Moyenne</div>
+                            <div className="text-xs md:text-sm text-muted-foreground">
+                                {isSimulating ? "Moyenne simulée" : "Moyenne"}
+                            </div>
                         </div>
                         <div className="text-center">
-                            <div className="text-2xl md:text-3xl font-bold">
-                                {ectsObtained}/{totalECTS}
+                            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                <span className="text-2xl md:text-3xl font-bold">
+                                    {ectsObtained}/{totalECTS}
+                                </span>
+                                {isSimulating && ectsDelta !== 0 && (
+                                    <Badge
+                                        variant="outline"
+                                        className={`text-xs ${
+                                            ectsDelta > 0
+                                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                                : "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30"
+                                        }`}
+                                    >
+                                        {ectsDelta > 0 ? `+${ectsDelta}` : ectsDelta}
+                                    </Badge>
+                                )}
                             </div>
                             <div className="text-xs md:text-sm text-muted-foreground">ECTS</div>
                         </div>
-                        <div className="text-center">
-                            <div className="text-2xl md:text-3xl font-bold">{ues.length}</div>
-                            <div className="text-xs md:text-sm text-muted-foreground">UEs</div>
-                        </div>
+                        {isSimulating && estimatedFiliereRank ? (
+                            <div className="text-center">
+                                <div className="text-2xl md:text-3xl font-bold text-violet-600 dark:text-violet-300">
+                                    {estimatedFiliereRank.rank}e
+                                    <span className="text-sm font-normal text-muted-foreground">
+                                        /{estimatedFiliereRank.total}
+                                    </span>
+                                </div>
+                                <div className="text-xs md:text-sm text-muted-foreground">
+                                    Rang estimé ({semester.filiere})
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="text-center">
+                                <div className="text-2xl md:text-3xl font-bold">{displayedUes.length}</div>
+                                <div className="text-xs md:text-sm text-muted-foreground">UEs</div>
+                            </div>
+                        )}
                         <div className="text-center">
                             <div className="text-2xl md:text-3xl font-bold">
-                                {ues.reduce((sum, ue) => sum + ue.modules.length, 0)}
+                                {displayedUes.reduce((sum, ue) => sum + ue.modules.length, 0)}
                             </div>
                             <div className="text-xs md:text-sm text-muted-foreground">Modules</div>
                         </div>
@@ -476,19 +661,35 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                 </CardContent>
             </Card>
 
-            {semester.locked && (
+            {isSimulating && (
+                <WhatIfPanel
+                    realUes={ues}
+                    simulatedUes={simulatedUes}
+                    realAverage={realAverage}
+                    simulatedAverage={semesterAverage}
+                    diffCount={simulatedDiffCount}
+                    locked={Boolean(semester.locked)}
+                    cohortDistribution={cohortDistribution}
+                    loadingCohort={loadingCohort}
+                    onResetSimulation={handleResetSimulation}
+                    onApplyToReal={handleApplySimulationToReal}
+                    onFillMissingGrades={handleFillMissingInSimulation}
+                />
+            )}
+
+            {semester.locked && !isSimulating && (
                 <Card className="border-amber-500/50 bg-amber-500/10">
                     <CardContent className="p-4 flex items-center justify-center gap-2 text-center">
                         <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                         <p className="text-sm text-amber-700 dark:text-amber-300">
-                            L&apos;année académique <strong>{semester.academicYear}</strong> est clôturée. Vos notes sont conservées en lecture seule.
+                            L&apos;année académique <strong>{semester.academicYear}</strong> est clôturée. Vos notes sont conservées en lecture seule (vous pouvez toujours utiliser le mode Simulation).
                         </p>
                     </CardContent>
                 </Card>
             )}
 
             {/* UEs Accordion */}
-            {ues.length === 0 ? (
+            {displayedUes.length === 0 ? (
                 <Card className="border-2 border-dashed">
                     <CardContent className="p-12 text-center">
                         <BookOpen className="h-16 w-16 mx-auto mb-4 text-muted-foreground" />
@@ -499,9 +700,14 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                     </CardContent>
                 </Card>
             ) : (
-                <Accordion type="multiple" className="space-y-3 md:space-y-4" defaultValue={ues.map((ue) => ue.id)}>
-                    {ues.map((ue, ueIndex) => {
+                <Accordion type="multiple" className="space-y-3 md:space-y-4" defaultValue={displayedUes.map((ue) => ue.id)}>
+                    {displayedUes.map((ue, ueIndex) => {
                         const ueAverage = calculateUEAverage(ue);
+                        const realUeAverage = isSimulating && ues[ueIndex] ? calculateUEAverage(ues[ueIndex]) : null;
+                        const ueDelta =
+                            isSimulating && ueAverage !== null && realUeAverage !== null
+                                ? Math.round((ueAverage - realUeAverage) * 100) / 100
+                                : null;
                         const isHorsUE = ue.ects <= 0 && ue.coefficient <= 0;
                         const isValidated = !isHorsUE && ueAverage !== null && ueAverage >= 10;
 
@@ -524,6 +730,18 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                             </div>
                                         </div>
                                         <div className="flex items-center gap-2 self-end sm:self-auto">
+                                            {ueDelta !== null && ueDelta !== 0 && (
+                                                <Badge
+                                                    variant="outline"
+                                                    className={`text-xs ${
+                                                        ueDelta > 0
+                                                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                                            : "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30"
+                                                    }`}
+                                                >
+                                                    {ueDelta > 0 ? `+${ueDelta.toFixed(2)}` : ueDelta.toFixed(2)}
+                                                </Badge>
+                                            )}
                                             {ueAverage !== null ? (
                                                 <Badge
                                                     variant={isHorsUE ? "secondary" : isValidated ? "default" : "destructive"}
@@ -546,6 +764,12 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                     <div className="space-y-4 md:space-y-6">
                                         {ue.modules.map((module, moduleIndex) => {
                                             const moduleAverage = calculateModuleAverage(module);
+                                            const realModule = isSimulating ? ues[ueIndex]?.modules[moduleIndex] : undefined;
+                                            const realModuleAverage = realModule ? calculateModuleAverage(realModule) : null;
+                                            const moduleDelta =
+                                                isSimulating && moduleAverage !== null && realModuleAverage !== null
+                                                    ? Math.round((moduleAverage - realModuleAverage) * 100) / 100
+                                                    : null;
 
                                             return (
                                                 <Card key={module.id}>
@@ -557,6 +781,18 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                 <Badge variant="secondary" className="text-xs">Coef {module.coefficient}</Badge>
                                                             </div>
                                                             <div className="flex items-center gap-2 self-end sm:self-auto">
+                                                                {moduleDelta !== null && moduleDelta !== 0 && (
+                                                                    <Badge
+                                                                        variant="outline"
+                                                                        className={`text-[11px] ${
+                                                                            moduleDelta > 0
+                                                                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                                                                : "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30"
+                                                                        }`}
+                                                                    >
+                                                                        {moduleDelta > 0 ? `+${moduleDelta.toFixed(2)}` : moduleDelta.toFixed(2)}
+                                                                    </Badge>
+                                                                )}
                                                                 <Calculator className="h-4 w-4 text-muted-foreground" />
                                                                 {moduleAverage !== null ? (
                                                                     <span className={`font-bold ${moduleAverage >= 10 ? "text-green-600" : "text-red-600"}`}>
@@ -580,15 +816,38 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                     {module.grades.map((grade, gradeIndex) => {
                                                                         const hasSubGrades = Boolean(grade.subGrades && grade.subGrades.length > 0);
                                                                         const effectiveValue = resolveGradeEntryValue(grade);
+                                                                        const realGradeEntry = realModule?.grades[gradeIndex];
+                                                                        const realEffectiveValue = realGradeEntry
+                                                                            ? resolveGradeEntryValue(realGradeEntry)
+                                                                            : null;
+                                                                        const isSimulatedDiff =
+                                                                            isSimulating && effectiveValue !== realEffectiveValue;
                                                                         const normalized = effectiveValue !== null
                                                                             ? (effectiveValue / grade.maxGrade) * 20
                                                                             : null;
                                                                         const isExpanded = Boolean(expandedGrades[grade.id]);
 
                                                                         return (
-                                                                            <div key={grade.id} className="border rounded-lg p-3 space-y-2">
-                                                                                <div className="flex items-center justify-between">
-                                                                                    <span className="font-medium text-sm">{grade.name}</span>
+                                                                            <div
+                                                                                key={grade.id}
+                                                                                className={`border rounded-lg p-3 space-y-2 ${
+                                                                                    isSimulatedDiff
+                                                                                        ? "border-violet-500/50 bg-violet-500/[0.06]"
+                                                                                        : ""
+                                                                                }`}
+                                                                            >
+                                                                                <div className="flex items-center justify-between gap-2">
+                                                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                        <span className="font-medium text-sm">{grade.name}</span>
+                                                                                        {isSimulatedDiff && (
+                                                                                            <Badge
+                                                                                                variant="outline"
+                                                                                                className="text-[10px] px-1.5 py-0 border-violet-500/40 text-violet-700 dark:text-violet-300"
+                                                                                            >
+                                                                                                réel: {realEffectiveValue !== null ? realEffectiveValue : "-"}
+                                                                                            </Badge>
+                                                                                        )}
+                                                                                    </div>
                                                                                     <Badge variant="outline" className="text-xs">
                                                                                         {grade.type}
                                                                                     </Badge>
@@ -623,11 +882,13 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                                                     onChange={(e) =>
                                                                                                         handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
                                                                                                     }
-                                                                                                    disabled={semester.locked}
-                                                                                                    className="w-16 text-center h-8"
+                                                                                                    disabled={isReadOnly}
+                                                                                                    className={`w-16 text-center h-8 ${
+                                                                                                        isSimulatedDiff ? "border-violet-500/60" : ""
+                                                                                                    }`}
                                                                                                     placeholder="-"
                                                                                                 />
-                                                                                                {!semester.locked && (
+                                                                                                {!isReadOnly && (
                                                                                                     <Button
                                                                                                         type="button"
                                                                                                         variant="ghost"
@@ -686,6 +947,12 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                             {module.grades.map((grade, gradeIndex) => {
                                                                                 const hasSubGrades = Boolean(grade.subGrades && grade.subGrades.length > 0);
                                                                                 const effectiveValue = resolveGradeEntryValue(grade);
+                                                                                const realGradeEntry = realModule?.grades[gradeIndex];
+                                                                                const realEffectiveValue = realGradeEntry
+                                                                                    ? resolveGradeEntryValue(realGradeEntry)
+                                                                                    : null;
+                                                                                const isSimulatedDiff =
+                                                                                    isSimulating && effectiveValue !== realEffectiveValue;
                                                                                 const normalized = effectiveValue !== null
                                                                                     ? (effectiveValue / grade.maxGrade) * 20
                                                                                     : null;
@@ -693,9 +960,25 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
 
                                                                                 return (
                                                                                     <Fragment key={grade.id}>
-                                                                                        <TableRow>
+                                                                                        <TableRow
+                                                                                            className={
+                                                                                                isSimulatedDiff
+                                                                                                    ? "bg-violet-500/[0.06] hover:bg-violet-500/[0.1]"
+                                                                                                    : undefined
+                                                                                            }
+                                                                                        >
                                                                                             <TableCell className="font-medium">
-                                                                                                {grade.name}
+                                                                                                <div className="flex items-center gap-2 flex-wrap">
+                                                                                                    <span>{grade.name}</span>
+                                                                                                    {isSimulatedDiff && (
+                                                                                                        <Badge
+                                                                                                            variant="outline"
+                                                                                                            className="text-[10px] px-1.5 py-0 border-violet-500/40 text-violet-700 dark:text-violet-300"
+                                                                                                        >
+                                                                                                            réel: {realEffectiveValue !== null ? realEffectiveValue : "-"}
+                                                                                                        </Badge>
+                                                                                                    )}
+                                                                                                </div>
                                                                                             </TableCell>
                                                                                             <TableCell>
                                                                                                 <Badge variant="outline" className="text-xs">
@@ -733,11 +1016,13 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                                                             onChange={(e) =>
                                                                                                                 handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
                                                                                                             }
-                                                                                                            disabled={semester.locked}
-                                                                                                            className="w-20 text-center"
+                                                                                                            disabled={isReadOnly}
+                                                                                                            className={`w-20 text-center ${
+                                                                                                                isSimulatedDiff ? "border-violet-500/60" : ""
+                                                                                                            }`}
                                                                                                             placeholder="-"
                                                                                                         />
-                                                                                                        {!semester.locked && (
+                                                                                                        {!isReadOnly && (
                                                                                                             <Button
                                                                                                                 type="button"
                                                                                                                 variant="ghost"
@@ -800,7 +1085,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
             )}
 
             {/* Save button at bottom */}
-            {hasChanges && !semester.locked && (
+            {hasChanges && !semester.locked && !isSimulating && (
                 <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 z-40">
                     <Button
                         onClick={handleSave}

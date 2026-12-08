@@ -3,7 +3,7 @@ import {TabsContent} from "@/components/ui/tabs";
 import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
-import {BookOpen, Edit, Eye, Lock} from "lucide-react";
+import {BookOpen, Edit, Eye, FlaskConical, Lock} from "lucide-react";
 import {Module, UserSemester} from "@lib/grades/types";
 import {
     getDisplaySemesterLabel,
@@ -17,7 +17,7 @@ type Props = {
     semester: UserSemester | undefined;
     semNumber: number;
     filiere?: string;
-    setEditingSemester: (semester: UserSemester) => void;
+    setEditingSemester: (semester: UserSemester, simulationMode?: boolean) => void;
     branches?: string[]; // Liste des branches disponibles pour ce semestre
     selectedBranch?: string; // Branche sélectionnée pour ce semestre
     onBranchChange?: (branch: string) => void; // Callback lors du changement de branche
@@ -212,23 +212,33 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
                                     Année {semester.academicYear} clôturée (lecture seule)
                                 </Badge>
                             )}
-                            <Button
-                                onClick={() => setEditingSemester(semester)}
-                                variant={semester.locked ? "outline" : "default"}
-                                className="w-full cursor-pointer"
-                            >
-                                {semester.locked ? (
-                                    <>
-                                        <Eye className="h-4 w-4 mr-2"/>
-                                        Consulter mes notes
-                                    </>
-                                ) : (
-                                    <>
-                                        <Edit className="h-4 w-4 mr-2"/>
-                                        Gérer mes notes
-                                    </>
-                                )}
-                            </Button>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                                <Button
+                                    onClick={() => setEditingSemester(semester, false)}
+                                    variant={semester.locked ? "outline" : "default"}
+                                    className="flex-1 cursor-pointer"
+                                >
+                                    {semester.locked ? (
+                                        <>
+                                            <Eye className="h-4 w-4 mr-2"/>
+                                            Consulter mes notes
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Edit className="h-4 w-4 mr-2"/>
+                                            Gérer mes notes
+                                        </>
+                                    )}
+                                </Button>
+                                <Button
+                                    onClick={() => setEditingSemester(semester, true)}
+                                    variant="outline"
+                                    className="sm:w-auto cursor-pointer border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-500/10"
+                                >
+                                    <FlaskConical className="h-4 w-4 mr-2"/>
+                                    Simuler (What-If)
+                                </Button>
+                            </div>
                         </div>
                     </CardContent>
                 </Card>

@@ -66,7 +66,13 @@ export default function GradesPage({
             null
     );
 
-    const [editingSemester, setEditingSemester] = useState<UserSemester | null>(null);
+    const [editingSemester, setEditingSemesterState] = useState<UserSemester | null>(null);
+    const [openInSimulation, setOpenInSimulation] = useState<boolean>(false);
+
+    const handleOpenSemesterEditor = (sem: UserSemester, simulationMode: boolean = false) => {
+        setOpenInSimulation(simulationMode);
+        setEditingSemesterState(sem);
+    };
 
     // State for available branches (cached by path key) and selected branch per semester
     const [branchesByPath, setBranchesByPath] = useState<Record<string, string[]>>(initialBranchesByPath);
@@ -245,7 +251,11 @@ export default function GradesPage({
                 <div className="px-4 max-w-7xl mx-auto">
                     <SemesterGradesEditor
                         semester={editingSemester}
-                        onBack={() => setEditingSemester(null)}
+                        initialSimulationMode={openInSimulation}
+                        onBack={() => {
+                            setEditingSemesterState(null);
+                            setOpenInSimulation(false);
+                        }}
                         onUpdate={handleSemesterUpdate}
                     />
                 </div>
@@ -373,7 +383,7 @@ export default function GradesPage({
                                         semester={s1}
                                         semNumber={1}
                                         filiere={path.filiere}
-                                        setEditingSemester={setEditingSemester}
+                                        setEditingSemester={handleOpenSemesterEditor}
                                         branches={s1 ? semesterBranches[s1._id] : []}
                                         selectedBranch={s1 ? selectedBranches[s1._id] : ""}
                                         onBranchChange={
@@ -385,7 +395,7 @@ export default function GradesPage({
                                         semester={s2}
                                         semNumber={2}
                                         filiere={path.filiere}
-                                        setEditingSemester={setEditingSemester}
+                                        setEditingSemester={handleOpenSemesterEditor}
                                         branches={s2 ? semesterBranches[s2._id] : []}
                                         selectedBranch={s2 ? selectedBranches[s2._id] : ""}
                                         onBranchChange={
