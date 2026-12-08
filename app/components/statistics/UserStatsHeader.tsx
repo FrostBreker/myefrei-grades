@@ -10,11 +10,17 @@ import {levelColors, levelLabels} from "@components/statistics/utils";
 interface UserStatsHeaderProps {
     stats: UserGroupStats | null
     level: 'branch' | 'spe' | 'filiere' | 'cursus'
+    userAverageDirect?: number | null
 }
-function UserStatsHeader({stats, level}: UserStatsHeaderProps) {
+function UserStatsHeader({stats, level, userAverageDirect}: UserStatsHeaderProps) {
     if (!stats || !stats.studentRank || !stats.userAverage || !stats.groupAverage) {
         return <SkeletonUserStatsHeader level={level} />;
     }
+    const isRanked = stats.studentRank.current > 0;
+    const displayUserAvg =
+        stats.userAverage.current > 0
+            ? stats.userAverage.current
+            : (userAverageDirect ?? null);
     return (
         <Card>
             <CardHeader className="pb-2">
@@ -35,8 +41,14 @@ function UserStatsHeader({stats, level}: UserStatsHeaderProps) {
                     <div className="text-center p-2 md:p-3 bg-muted/50 rounded-lg">
                         <div className="text-xs text-muted-foreground mb-1">Ton classement</div>
                         <div className="text-lg md:text-xl font-bold">
-                            <RankDisplay rank={stats.studentRank.current} total={stats.numberOfStudents}/>
-                            <TrendIndicator value={stats.studentRank.raw} />
+                            {isRanked ? (
+                                <>
+                                    <RankDisplay rank={stats.studentRank.current} total={stats.numberOfStudents}/>
+                                    <TrendIndicator value={stats.studentRank.raw} />
+                                </>
+                            ) : (
+                                <span className="text-sm md:text-base text-muted-foreground">Non classé</span>
+                            )}
                         </div>
                     </div>
 
@@ -54,9 +66,9 @@ function UserStatsHeader({stats, level}: UserStatsHeaderProps) {
                         <div className="text-xs text-muted-foreground mb-1">Ta moyenne</div>
                         <div className="flex items-center justify-center gap-1 md:gap-2">
                                 <span className="text-lg md:text-xl font-bold">
-                                    {stats.userAverage?.current?.toFixed(2) ?? "-"}
+                                    {displayUserAvg !== null ? displayUserAvg.toFixed(2) : "-"}
                                 </span>
-                            <TrendIndicator value={stats.userAverage.raw} />
+                            {isRanked && <TrendIndicator value={stats.userAverage.raw} />}
                         </div>
                     </div>
 

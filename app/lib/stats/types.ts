@@ -15,6 +15,47 @@ export interface GroupRankDB {
     spe: string;
 }
 
+export type ReliabilityStatus = "eligible" | "incomplete" | "flagged" | "excluded" | "verified";
+
+export interface MissingActiveGrade {
+    ueCode: string;
+    ueName: string;
+    moduleCode: string;
+    moduleName: string;
+    gradeId: string;
+    gradeName: string;
+    filledRatio: number; // 0..1
+}
+
+export interface CohortReliabilitySummary {
+    eligibleCount: number;
+    excludedIncompleteCount: number;
+    excludedSuspiciousCount: number;
+    excludedAdminCount: number;
+    totalWithGradesCount: number;
+    activeGradesCount: number;
+    minRequiredGrades: number;
+}
+
+export interface UserReliabilityInfo {
+    status: ReliabilityStatus;
+    completionRate: number; // 0..100
+    filledActiveGrades: number;
+    totalActiveGrades: number;
+    filledTotalGrades: number;
+    totalTemplateGrades: number;
+    minRequiredGrades: number;
+    anomalyScore: number; // 0..100
+    reasons: string[];
+    missingActiveGrades: MissingActiveGrade[];
+    estimatedRankIfIncluded?: {
+        branch: { rank: number; total: number } | null;
+        group: { rank: number; total: number } | null;
+        spe: { rank: number; total: number } | null;
+        overall: { rank: number; total: number } | null;
+    };
+}
+
 export interface RankingDB {
     _id: ObjectId;
     date: Date;
@@ -30,6 +71,7 @@ export interface RankingDB {
     studentRankings: UserRankDB[];
     ue: ObjectStatsDB[];
     modules: ObjectStatsDB[];
+    reliabilitySummary?: CohortReliabilitySummary;
 }
 
 export interface ObjectStatsDB {
@@ -47,10 +89,13 @@ export interface ObjectStatsDB {
 export interface UserStats {
     userId: string;
     semester: number;
+    userAverageDirect?: number | null;
     branch: UserGroupStats | null;
     group: UserGroupStats | null;
     spe: UserGroupStats | null;
     overall: UserGroupStats | null;
+    reliability?: UserReliabilityInfo;
+    cohortReliability?: CohortReliabilitySummary;
 }
 
 export interface SubjectStatSummary {
@@ -91,6 +136,7 @@ export interface Rank {
     rank: NumberDeviations;
     average: NumberDeviations;
     name: string; // Can be user name or group name depending on context
+    userId?: string; // Present on student rankings for reporting/highlighting
 }
 
 // Will represent the user average for example, how much he loose or gain compare to last calculation

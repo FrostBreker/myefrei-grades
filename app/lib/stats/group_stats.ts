@@ -117,7 +117,7 @@ export function CalculateUserGroupGraphStats(fetchOpts: UserGroupGraphStatsOPTS)
     }
 
     // Initialize variables for group rankings, which will be filtered based on the group name and type (branch, group, spe, or cursus). These will be used to calculate the group average and max average for the user's group.
-    let currentStudentRankings: UserRankDB[][] = [];
+    const currentStudentRankings: UserRankDB[][] = [];
     let currentGroupRankings: { groupName: string, average: number[] }[] | null = null;
     if (type === 'branch' && groupName) {
         // Students in branch
@@ -145,7 +145,7 @@ export function CalculateUserGroupGraphStats(fetchOpts: UserGroupGraphStatsOPTS)
     } else if (type === 'filiere' || type === 'cursus') {
         // Students in filiere or cursus
         rankings.forEach(r => {
-            let stdRankings = r.studentRankings
+            const stdRankings = r.studentRankings
             currentStudentRankings.push(stdRankings);
         });
         currentGroupRankings = extractAverageByGroupName(rankings, "", "groupName", hasBranch);
@@ -161,7 +161,7 @@ export function CalculateUserGroupGraphStats(fetchOpts: UserGroupGraphStatsOPTS)
     }
     if (currentStudentRankings) {
         max.data = currentStudentRankings.map((rankings) => {
-            return Math.max(...rankings.map(ranking => ranking.average));
+            return rankings.length > 0 ? Math.max(...rankings.map(ranking => ranking.average)) : 0;
         });
         userRanking.data = currentStudentRankings.map((rankings) => {
             const userRanking = rankings.find(r => r.userId.toString() === userId.toString());
@@ -270,6 +270,7 @@ async function constructStudentsRank(currentRankings: UserRankDB[], previousRank
                 raw: previousRanking ? ranking.average - previousRanking.average : 0,
             },
             name: displayName + "/-/" + (isCursus ? ranking.group : (ranking.group !== "" && ranking.group ? ranking.group : ranking.spe)),
+            userId: ranking.userId.toString(),
         });
     }
 
@@ -299,8 +300,13 @@ async function constructGroupRank(currentRankings: GroupRankDB[], previousRankin
 
 // Calculate the average for the group and percentage compared to previous ranking
 function calculateAverage(currentRankings: UserRankDB[], previousRankings: UserRankDB[] | null): NumberDeviations {
+    if (currentRankings.length === 0) {
+        return { current: 0, raw: 0 };
+    }
     const currentAverage = currentRankings.reduce((sum, ranking) => sum + ranking.average, 0) / currentRankings.length;
-    const previousAverage = previousRankings ? previousRankings.reduce((sum, ranking) => sum + ranking.average, 0) / previousRankings.length : currentAverage;
+    const previousAverage = previousRankings && previousRankings.length > 0
+        ? previousRankings.reduce((sum, ranking) => sum + ranking.average, 0) / previousRankings.length
+        : currentAverage;
 
     return {
         current: currentAverage,
@@ -310,8 +316,13 @@ function calculateAverage(currentRankings: UserRankDB[], previousRankings: UserR
 
 // Calculate the max average for the group and percentage compared to previous ranking
 function calculateMax(currentRankings: UserRankDB[], previousRankings: UserRankDB[] | null): NumberDeviations {
+    if (currentRankings.length === 0) {
+        return { current: 0, raw: 0 };
+    }
     const currentMax = Math.max(...currentRankings.map(ranking => ranking.average));
-    const previousMax = previousRankings ? Math.max(...previousRankings.map(ranking => ranking.average)) : currentMax;
+    const previousMax = previousRankings && previousRankings.length > 0
+        ? Math.max(...previousRankings.map(ranking => ranking.average))
+        : currentMax;
 
     return {
         current: currentMax,
