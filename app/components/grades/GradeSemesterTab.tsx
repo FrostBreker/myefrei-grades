@@ -3,8 +3,9 @@ import {TabsContent} from "@/components/ui/tabs";
 import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
-import {BookOpen, Edit} from "lucide-react";
+import {BookOpen, Edit, Eye, Lock} from "lucide-react";
 import {Module, UserSemester} from "@lib/grades/types";
+import {resolveGradeEntryValue} from "@lib/grades/utils";
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select";
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "@/components/ui/dialog";
 
@@ -21,9 +22,9 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
     const [showBranchDialog, setShowBranchDialog] = useState(false);
     const [tempSelectedBranch, setTempSelectedBranch] = useState(selectedBranch || "");
 
-    // Ouvrir automatiquement la popup si des branches sont disponibles mais aucune n'est sélectionnée
+    // Ouvrir automatiquement la popup si des branches sont disponibles mais aucune n'est sélectionnée (sauf si verrouillé)
     useEffect(() => {
-        if (branches.length > 0 && !selectedBranch && semester) {
+        if (branches.length > 0 && !selectedBranch && semester && !semester.locked) {
             // Utiliser un microtask pour éviter l'erreur ESLint de setState synchrone
             queueMicrotask(() => setShowBranchDialog(true));
         }
@@ -117,7 +118,7 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                                 {branches.length > 0 && (
                                     <div>
                                         {
-                                            onBranchChange ? (
+                                            onBranchChange && !semester.locked ? (
                                                 <Select value={selectedBranch} onValueChange={onBranchChange}>
                                                     <SelectTrigger className="mx-auto cursor-pointer">
                                                         <SelectValue placeholder="Aucun"/>
@@ -130,11 +131,11 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                                                 </Select>
                                             ) : (
                                                 <div className="text-2xl font-bold">
-                                                    {semester.branch !== null ? semester.branch : "-"}
+                                                    {semester.branch ? semester.branch : "-"}
                                                 </div>
                                             )
                                         }
-                                        <div className="text-xs text-muted-foreground">Groupe</div>
+                                        <div className="text-xs text-muted-foreground">Classe / Groupe</div>
                                     </div>
                                 )}
                             </div>
@@ -144,16 +145,22 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                                 <div className="space-y-3">
                                     {semester.ues.map((ue) => {
                                         const ueAvg = ue.average ?? null;
+                                        const isHorsUE = ue.ects <= 0 && ue.coefficient <= 0;
                                         return (
                                             <div key={ue.id} className="border rounded-lg p-2 md:p-3">
                                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
                                                     <div className="flex flex-wrap items-center gap-1 md:gap-2">
                                                         <Badge variant="outline" className="text-xs">{ue.code}</Badge>
                                                         <span className="font-medium text-xs md:text-sm">{ue.name}</span>
-                                                        <Badge variant="secondary" className="text-xs">{ue.ects} ECTS</Badge>
+                                                        <Badge variant="secondary" className="text-xs">
+                                                            {isHorsUE ? "Hors UE" : `${ue.ects} ECTS`}
+                                                        </Badge>
                                                     </div>
                                                     {ueAvg !== null ? (
-                                                        <Badge variant={ueAvg >= 10 ? "default" : "destructive"} className="self-end sm:self-auto">
+                                                        <Badge
+                                                            variant={isHorsUE ? "secondary" : ueAvg >= 10 ? "default" : "destructive"}
+                                                            className="self-end sm:self-auto"
+                                                        >
                                                             {ueAvg.toFixed(2)}/20
                                                         </Badge>
                                                     ) : (
@@ -163,7 +170,7 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                                                 <div className="pl-2 md:pl-4 space-y-1">
                                                     {ue.modules.map((mod: Module) => {
                                                         const modAvg = mod.average ?? null;
-                                                        const gradesCount = mod.grades.filter(g => g.grade !== null).length;
+                                                        const gradesCount = mod.grades.filter(g => resolveGradeEntryValue(g) !== null).length;
                                                         const totalGrades = mod.grades.length;
                                                         return (
                                                             <div key={mod.id} className="flex flex-col sm:flex-row sm:items-center justify-between text-xs md:text-sm py-1 border-b border-dashed last:border-0 gap-1">
@@ -192,16 +199,27 @@ function GradeSemesterTab({semester, semNumber, setEditingSemester, branches = [
                             )}
 
                             {semester.locked && (
-                                <Badge variant="outline" className="w-full justify-center">
-                                    🔒 Verrouillé
+                                <Badge variant="outline" className="w-full justify-center py-1 gap-1.5 text-amber-600 dark:text-amber-400 border-amber-500/40">
+                                    <Lock className="h-3.5 w-3.5"/>
+                                    Année {semester.academicYear} clôturée (lecture seule)
                                 </Badge>
                             )}
                             <Button
                                 onClick={() => setEditingSemester(semester)}
-                                className="w-full  cursor-pointer"
+                                variant={semester.locked ? "outline" : "default"}
+                                className="w-full cursor-pointer"
                             >
-                                <Edit className="h-4 w-4 mr-2"/>
-                                Gérer mes notes
+                                {semester.locked ? (
+                                    <>
+                                        <Eye className="h-4 w-4 mr-2"/>
+                                        Consulter mes notes
+                                    </>
+                                ) : (
+                                    <>
+                                        <Edit className="h-4 w-4 mr-2"/>
+                                        Gérer mes notes
+                                    </>
+                                )}
                             </Button>
                         </div>
                     </CardContent>

@@ -8,9 +8,11 @@ import {
     Filiere,
     Groupe,
     AcademicYearTemplateDB,
-    UserSemesterDB, Branch
+    UserSemesterDB,
+    Branch,
+    ManualOfficialRanking
 } from "./types";
-import {getCurrentAcademicYear} from "./utils";
+import {getCurrentAcademicYear, isAcademicYearLocked} from "./utils";
 
 const PROFILE_COLLECTION = "academicProfiles";
 const YEAR_TEMPLATE_COLLECTION = "academicYearTemplates";
@@ -99,7 +101,7 @@ async function createUserSemestersFromTemplate(
             totalECTS: semesterData.totalECTS,
             average: null,
             ectsObtained: null,
-            locked: false,
+            locked: isAcademicYearLocked(academicYear),
             createdAt: new Date(),
             updatedAt: new Date()
         });
@@ -290,7 +292,7 @@ export async function setActivePath(
 }
 
 /**
- * Remove an academic path
+ * Remove an academic path (and promote another path to active if needed)
  */
 export async function removeAcademicPath(
     userId: string,
@@ -299,16 +301,93 @@ export async function removeAcademicPath(
     const client = await clientPromise;
     const db = client.db();
 
+    const profile = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
+        .findOne({userId: new ObjectId(userId)});
+
+    if (!profile) return false;
+
+    const remainingPaths = profile.paths.filter(p => p.id !== pathId);
+    if (remainingPaths.length === profile.paths.length) {
+        return false;
+    }
+
+    // Ensure at least one remaining path is marked active (most recent academic year)
+    if (remainingPaths.length > 0 && !remainingPaths.some(p => p.isActive)) {
+        const sorted = [...remainingPaths].sort((a, b) => b.academicYear.localeCompare(a.academicYear));
+        const newestId = sorted[0].id;
+        for (const p of remainingPaths) {
+            p.isActive = p.id === newestId;
+        }
+    }
+
     const result = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
         .updateOne(
             {userId: new ObjectId(userId)},
             {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                $pull: {paths: {id: pathId} as any},
-                $set: {updatedAt: new Date()}
+                $set: {
+                    paths: remainingPaths,
+                    updatedAt: new Date()
+                }
             }
         );
 
     return result.modifiedCount > 0;
+}
+
+/**
+ * Update or clear a user's manual official ranking on one of their academic paths.
+ * Allowed even if the academic year is locked (since official jury results arrive at year end).
+ */
+export async function updateManualOfficialRanking(
+    userId: string,
+    pathId: string,
+    ranking: ManualOfficialRanking | null
+): Promise<AcademicProfile | null> {
+    const client = await clientPromise;
+    const db = client.db();
+
+    const profile = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
+        .findOne({userId: new ObjectId(userId)});
+
+    if (!profile) return null;
+
+    const pathExists = profile.paths.some(p => p.id === pathId);
+    if (!pathExists) return null;
+
+    const updatedPaths = profile.paths.map(p => {
+        if (p.id !== pathId) return p;
+        if (!ranking) {
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            const {manualOfficialRanking: _, ...rest} = p;
+            return rest;
+        }
+        return {
+            ...p,
+            manualOfficialRanking: {
+                ...ranking,
+                updatedAt: new Date()
+            }
+        };
+    });
+
+    const result = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
+        .findOneAndUpdate(
+            {userId: new ObjectId(userId)},
+            {
+                $set: {
+                    paths: updatedPaths,
+                    updatedAt: new Date()
+                }
+            },
+            {returnDocument: 'after'}
+        );
+
+    if (!result.value) return null;
+
+    return {
+        ...result.value,
+        _id: result.value._id.toString(),
+        userId: result.value.userId.toString()
+    };
 }
 

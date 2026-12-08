@@ -2,6 +2,7 @@ import {NextResponse} from "next/server";
 import {getUserSemesters, getSemesterById, updateSemesterGrades, updateSemesterBranch} from "@lib/grades/semesterService";
 import clientPromise from "@lib/mongodb";
 import {UE, UserSemester} from "@lib/grades/types";
+import {isSemesterLocked} from "@lib/grades/utils";
 import {requestAuthCheck} from "@lib/api/request_check";
 import {instrumentApiRoute, noticeError, startBackgroundTransaction, addCustomAttributes} from "@lib/newrelic";
 import {ConstructGlobalStatisticsDocument, UpdateLastGlobalStatistics} from "@lib/stats/global_statistics";
@@ -84,7 +85,7 @@ export async function PUT(request: Request) {
 
             const {semesterId, ues, branch} = await request.json();
 
-            if (!semesterId || (!ues && !branch)) {
+            if (!semesterId || (!ues && branch === undefined)) {
                 return NextResponse.json(
                     {error: "Paramètres manquants"},
                     {status: 400}
@@ -119,10 +120,10 @@ export async function PUT(request: Request) {
                 );
             }
 
-            // Check if semester is locked
-            if (existingSemester.locked) {
+            // Check if semester or its academic year is locked
+            if (isSemesterLocked(existingSemester)) {
                 return NextResponse.json(
-                    {error: "Ce semestre est verrouillé"},
+                    {error: `Cette période (${existingSemester.academicYear}) est clôturée et verrouillée`},
                     {status: 403}
                 );
             }

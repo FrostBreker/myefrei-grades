@@ -6,7 +6,13 @@ import {
     UE,
     AcademicYearTemplateDB
 } from "./types";
-import { calculateSemesterAverage, calculateECTSObtained } from "./utils";
+import {
+    calculateSemesterAverage,
+    calculateECTSObtained,
+    isAcademicYearLocked,
+    isSemesterLocked,
+    normalizeUEsWithSubGrades
+} from "./utils";
 
 const SEMESTER_COLLECTION = "userSemesters";
 const YEAR_TEMPLATE_COLLECTION = "academicYearTemplates";
@@ -25,6 +31,7 @@ export async function getUserSemesters(userId: string): Promise<UserSemester[]> 
 
     return semesters.map(semester => ({
         ...semester,
+        locked: isSemesterLocked(semester),
         _id: semester._id.toString(),
         userId: semester.userId.toString(),
         templateId: semester.templateId.toString()
@@ -45,6 +52,7 @@ export async function getSemesterById(semesterId: string): Promise<UserSemester 
 
     return {
         ...semester,
+        locked: isSemesterLocked(semester),
         _id: semester._id.toString(),
         userId: semester.userId.toString(),
         templateId: semester.templateId.toString()
@@ -61,16 +69,19 @@ export async function updateSemesterGrades(
     const client = await clientPromise;
     const db = client.db();
 
+    // Ensure composed sub-grades are synced to their parent GradeEntry and averages recalculated
+    const normalizedUes = normalizeUEsWithSubGrades(ues);
+
     // Calculate new average and ECTS
-    const { average } = calculateSemesterAverage(ues);
-    const ectsObtained = calculateECTSObtained(ues);
+    const { average } = calculateSemesterAverage(normalizedUes);
+    const ectsObtained = calculateECTSObtained(normalizedUes);
 
     const result = await db.collection<UserSemesterDB>(SEMESTER_COLLECTION)
         .findOneAndUpdate(
             { _id: new ObjectId(semesterId) },
             {
                 $set: {
-                    ues,
+                    ues: normalizedUes,
                     average,
                     ectsObtained,
                     updatedAt: new Date()
@@ -83,6 +94,7 @@ export async function updateSemesterGrades(
 
     return {
         ...result.value,
+        locked: isSemesterLocked(result.value),
         _id: result.value._id.toString(),
         userId: result.value.userId.toString(),
         templateId: result.value.templateId.toString()
@@ -235,18 +247,18 @@ export async function syncUserSemestersWithYearTemplate(templateId: string): Pro
                     templateId: template._id,
                     templateVersion: template.version,
                     name: templateSemester.name,
-                    code: template.code,
+                    code: `${template.code}_S${templateSemester.semester}`,
                     cursus: template.cursus,
                     filiere: template.filiere,
                     groupe: template.groupe,
-                    branch: "",
+                    branch: firstUserSemester.branch || "",
                     semester: templateSemester.semester,
                     academicYear: template.academicYear,
                     ues: newUEs,
                     totalECTS: templateSemester.totalECTS,
                     average: null,
                     ectsObtained: null,
-                    locked: false,
+                    locked: isAcademicYearLocked(template.academicYear),
                     createdAt: new Date(),
                     updatedAt: new Date()
                 };
@@ -288,10 +300,13 @@ export async function syncUserSemestersWithYearTemplate(templateId: string): Pro
                                 );
 
                                 if (existingGrade) {
-                                    // Keep user's grade but update other fields from template
+                                    // Keep user's grade and sub-grades while updating structure from template
                                     return {
                                         ...templateGrade,
-                                        grade: existingGrade.grade // Preserve user's grade!
+                                        grade: existingGrade.grade,
+                                        ...(existingGrade.subGrades && existingGrade.subGrades.length > 0
+                                            ? { subGrades: existingGrade.subGrades }
+                                            : {})
                                     };
                                 } else {
                                     // New grade added to template
@@ -308,9 +323,11 @@ export async function syncUserSemestersWithYearTemplate(templateId: string): Pro
                 };
             });
 
+            const normalizedUEs = normalizeUEsWithSubGrades(updatedUEs);
+
             // Recalculate averages
-            const { average } = calculateSemesterAverage(updatedUEs);
-            const ectsObtained = calculateECTSObtained(updatedUEs);
+            const { average } = calculateSemesterAverage(normalizedUEs);
+            const ectsObtained = calculateECTSObtained(normalizedUEs);
 
             // Update user semester
             await db.collection<UserSemesterDB>(SEMESTER_COLLECTION)
@@ -318,7 +335,7 @@ export async function syncUserSemestersWithYearTemplate(templateId: string): Pro
                     { _id: userSemester._id },
                     {
                         $set: {
-                            ues: updatedUEs,
+                            ues: normalizedUEs,
                             average,
                             ectsObtained,
                             totalECTS: templateSemester.totalECTS,

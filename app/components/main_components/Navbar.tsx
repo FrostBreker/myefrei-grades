@@ -20,7 +20,7 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import {Button} from "@/components/ui/button";
-import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, Users, History} from "lucide-react";
+import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, Users, History, Trophy} from "lucide-react";
 import {useIsAdmin} from "@lib/hooks/useIsAdmin";
 
 interface UserProfile {
@@ -206,6 +206,14 @@ function Navbar() {
                                                         <Shield className="h-5 w-5"/>
                                                         Templates d&apos;année
                                                     </Link>
+                                                    <Link
+                                                        href="/admin/official-rankings"
+                                                        onClick={() => setIsOpen(false)}
+                                                        className="flex items-center gap-3 text-base font-medium transition-colors text-primary hover:text-primary/80 p-2 rounded-md hover:bg-accent"
+                                                    >
+                                                        <Trophy className="h-5 w-5"/>
+                                                        Classements officiels
+                                                    </Link>
                                                     <div className="h-px bg-border my-2"/>
                                                 </Fragment>
                                             )}
@@ -304,6 +312,12 @@ function Navbar() {
                                                 <Link href="/admin/year-templates" className="flex items-center gap-2">
                                                     <Shield className="h-4 w-4"/>
                                                     Templates d&apos;année
+                                                </Link>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem asChild className="cursor-pointer">
+                                                <Link href="/admin/official-rankings" className="flex items-center gap-2">
+                                                    <Trophy className="h-4 w-4"/>
+                                                    Classements officiels
                                                 </Link>
                                             </DropdownMenuItem>
                                             <DropdownMenuSeparator/>

@@ -5,7 +5,9 @@ import { Metadata } from "next";
 import GradesPage from "@components/pages/GradesPage";
 import { getAcademicProfile } from "@lib/grades/profileService";
 import { getUserSemesters } from "@lib/grades/semesterService";
+import { getStudentOfficialRankingsForPaths } from "@lib/grades/officialRankingService";
 import clientPromise from "@lib/mongodb";
+import { UserDB } from "@lib/user/types";
 import {checkIfProfileComplete} from "@lib/user/checkIfProfileComplete";
 import {checkIfEmailVerified} from "@lib/user/checkIfEmailVerified";
 
@@ -24,7 +26,7 @@ export default async function Grades() {
     // Get user from database
     const client = await clientPromise;
     const db = client.db();
-    const user = await db.collection('users').findOne({ email: session.user.email });
+    const user = await db.collection<UserDB>('users').findOne({ email: session.user.email });
 
     if (!user) {
         redirect("/");
@@ -50,12 +52,16 @@ export default async function Grades() {
         redirect("/setup");
     }
 
-    const semesters = await getUserSemesters(user._id.toString());
+    const [semesters, rankingsByPath] = await Promise.all([
+        getUserSemesters(user._id.toString()),
+        getStudentOfficialRankingsForPaths(profile.paths, user.studentNumber)
+    ]);
 
     return (
         <GradesPage
             initialProfile={profile}
             initialSemesters={semesters}
+            initialRankingsByPath={rankingsByPath}
             userEmail={session.user.email}
         />
     );

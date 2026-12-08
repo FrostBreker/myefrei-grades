@@ -293,7 +293,7 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
             }
 
             for (const ue of uesS1) {
-                if (!ue.name || !ue.code || ue.ects <= 0) {
+                if (!ue.name || !ue.code || ue.ects < 0) {
                     alert(`S1 - UE "${ue.name || 'Sans nom'}" : Nom, code et ECTS sont requis`);
                     return;
                 }
@@ -330,7 +330,7 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
             }
 
             for (const ue of uesS2) {
-                if (!ue.name || !ue.code || ue.ects <= 0) {
+                if (!ue.name || !ue.code || ue.ects < 0) {
                     alert(`S2 - UE "${ue.name || 'Sans nom'}" : Nom, code et ECTS sont requis`);
                     return;
                 }

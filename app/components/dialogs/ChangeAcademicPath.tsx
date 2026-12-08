@@ -6,6 +6,7 @@ import {Badge} from "@/components/ui/badge";
 import {Card, CardContent} from "@/components/ui/card";
 import {AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle} from "@/components/ui/alert-dialog";
 import {AcademicPath} from "@lib/grades/types";
+import {isAcademicYearLocked} from "@lib/grades/utils";
 import {TemplateOption} from "@components/client_types/templates";
 import {loadAvailableTemplates} from "@components/client_functions/templates";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -27,16 +28,14 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
     const [templateOptions, setTemplateOptions] = useState<TemplateOption[]>([]);
     const [loadingTemplates, setLoadingTemplates] = useState(false);
 
-    useEffect(() => {
-        if (changePathDialogOpen && disabled !== true) {
-            loadAvailableTemplates(disabled, setLoadingTemplates, setTemplateOptions);
-        }
-    }, [changePathDialogOpen, disabled]);
+    const isLockedYear = Boolean(activePath && isAcademicYearLocked(activePath.academicYear));
+    const isDisabled = Boolean(disabled) || isLockedYear;
 
     useEffect(() => {
-        // Reset branch when option changes
-        setSelectedBranch("");
-    }, [selectedChangeOption]);
+        if (changePathDialogOpen && !isDisabled) {
+            loadAvailableTemplates(isDisabled, setLoadingTemplates, setTemplateOptions);
+        }
+    }, [changePathDialogOpen, isDisabled]);
 
 
     const handleChangePath = async () => {
@@ -98,10 +97,11 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
                     <Button
                         className="flex-1 cursor-pointer max-w-xs"
                         variant="outline"
-                        disabled={disabled}
+                        disabled={isDisabled}
+                        title={isLockedYear ? "Ce parcours appartient à une année clôturée et ne peut plus être modifié" : undefined}
                     >
                         <RefreshCw className="h-4 w-4 mr-2"/>
-                        Changer mon parcours
+                        {isLockedYear ? "Parcours clôturé" : "Changer mon parcours"}
                     </Button>
                 </DialogTrigger>
                 <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
@@ -149,7 +149,9 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
                                 <div className="space-y-3 max-h-75 overflow-y-auto">
                                     {templateOptions
                                         .filter(option =>
-                                            // Exclure le parcours actuel de la liste
+                                            // Garder uniquement les parcours de la même année ouverte et exclure le parcours actuel
+                                            !isAcademicYearLocked(option.academicYear) &&
+                                            (!activePath || option.academicYear === activePath.academicYear) &&
                                             !(activePath &&
                                                 option.cursus === activePath.cursus &&
                                                 option.filiere === activePath.filiere &&
@@ -164,7 +166,12 @@ function ChangeAcademicPath({disabled, activePath, refreshData}: ChangeAcademicP
                                                         ? "border-2 border-primary bg-primary/5"
                                                         : "border-2 border-transparent"
                                                 }`}
-                                                onClick={() => setSelectedChangeOption(option)}
+                                                onClick={() => {
+                                                    if (selectedChangeOption !== option) {
+                                                        setSelectedChangeOption(option);
+                                                        setSelectedBranch("");
+                                                    }
+                                                }}
                                             >
                                                 <CardContent className="p-4">
                                                     <div className="flex items-center justify-between">

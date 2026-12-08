@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Fragment, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,8 +19,29 @@ import {
     TableHeader,
     TableRow,
 } from "@/components/ui/table";
-import { ArrowLeft, Save, Loader2, BookOpen, Calculator } from "lucide-react";
-import { UserSemester, UE, Module, GradeEntry } from "@lib/grades/types";
+import {
+    ArrowLeft,
+    Save,
+    Loader2,
+    BookOpen,
+    Calculator,
+    ListPlus,
+    Plus,
+    Trash2,
+    ChevronDown,
+    ChevronUp,
+    RotateCcw,
+    Lock
+} from "lucide-react";
+import { UserSemester, UE, SubGradeEntry } from "@lib/grades/types";
+import {
+    calculateModuleAverage,
+    calculateUEAverage,
+    calculateSemesterAverage,
+    calculateSubGradesAverage,
+    normalizeUEsWithSubGrades,
+    resolveGradeEntryValue
+} from "@lib/grades/utils";
 
 interface SemesterGradesEditorProps {
     semester: UserSemester;
@@ -28,7 +49,6 @@ interface SemesterGradesEditorProps {
     onUpdate: (semester: UserSemester) => void;
 }
 
-// Helper to get grade type label
 const getGradeTypeLabel = (type: string): string => {
     const labels: Record<string, string> = {
         TP: "Travaux Pratiques",
@@ -44,103 +64,186 @@ const getGradeTypeLabel = (type: string): string => {
     return labels[type] || type;
 };
 
-// Calculate module average
-const calculateModuleAverage = (grades: GradeEntry[]): number | null => {
-    let totalPoints = 0;
-    let totalCoef = 0;
-
-    for (const grade of grades) {
-        if (grade.grade !== null) {
-            const normalized = (grade.grade / grade.maxGrade) * 20;
-            totalPoints += normalized * grade.coefficient;
-            totalCoef += grade.coefficient;
-        }
-    }
-
-    if (totalCoef === 0) return null;
-    return Math.round((totalPoints / totalCoef) * 100) / 100;
-};
-
-// Calculate UE average
-const calculateUEAverage = (modules: Module[]): number | null => {
-    let totalPoints = 0;
-    let totalCoef = 0;
-
-    for (const mod of modules) {
-        const avg = calculateModuleAverage(mod.grades);
-        if (avg !== null) {
-            totalPoints += avg * mod.coefficient;
-            totalCoef += mod.coefficient;
-        }
-    }
-
-    if (totalCoef === 0) return null;
-    return Math.round((totalPoints / totalCoef) * 100) / 100;
-};
-
-// Calculate semester average
-const calculateSemesterAverage = (ues: UE[]): number | null => {
-    let totalPoints = 0;
-    let totalCoef = 0;
-
-    for (const ue of ues) {
-        const avg = calculateUEAverage(ue.modules);
-        if (avg !== null) {
-            totalPoints += avg * ue.coefficient;
-            totalCoef += ue.coefficient;
-        }
-    }
-
-    if (totalCoef === 0) return null;
-    return Math.round((totalPoints / totalCoef) * 100) / 100;
-};
-
 export default function SemesterGradesEditor({ semester, onBack, onUpdate }: SemesterGradesEditorProps) {
-    const [ues, setUes] = useState<UE[]>(semester.ues);
+    const [ues, setUes] = useState<UE[]>(() => normalizeUEsWithSubGrades(semester.ues));
     const [saving, setSaving] = useState(false);
     const [hasChanges, setHasChanges] = useState(false);
-
-    // Recalculate averages when grades change
-    useEffect(() => {
-        const updatedUes = ues.map(ue => ({
-            ...ue,
-            modules: ue.modules.map(mod => ({
-                ...mod,
-                average: calculateModuleAverage(mod.grades)
-            })),
-            average: calculateUEAverage(ue.modules)
-        }));
-
-        // Only update if averages changed
-        const hasAvgChanges = JSON.stringify(updatedUes) !== JSON.stringify(ues);
-        if (hasAvgChanges) {
-            setUes(updatedUes);
+    const [expandedGrades, setExpandedGrades] = useState<Record<string, boolean>>(() => {
+        const initial: Record<string, boolean> = {};
+        for (const ue of semester.ues) {
+            for (const mod of ue.modules) {
+                for (const g of mod.grades) {
+                    if (g.subGrades && g.subGrades.length > 0) {
+                        initial[g.id] = false;
+                    }
+                }
+            }
         }
-    }, [ues]);
+        return initial;
+    });
 
-    const handleGradeChange = (ueIndex: number, moduleIndex: number, gradeIndex: number, value: string) => {
-        const newUes = [...ues];
-        const grade = newUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
+    const toggleExpanded = (gradeId: string) => {
+        setExpandedGrades((prev) => ({ ...prev, [gradeId]: !prev[gradeId] }));
+    };
 
-        // Parse value - allow empty for null
-        const numValue = value === "" ? null : parseFloat(value);
-
-        // Validate
-        if (numValue !== null && (isNaN(numValue) || numValue < 0 || numValue > grade.maxGrade)) {
-            return;
-        }
-
-        grade.grade = numValue;
-
-        // Recalculate averages
-        newUes[ueIndex].modules[moduleIndex].average = calculateModuleAverage(newUes[ueIndex].modules[moduleIndex].grades);
-        newUes[ueIndex].average = calculateUEAverage(newUes[ueIndex].modules);
-
-        setUes(newUes);
+    const updateUesState = (updater: (draft: UE[]) => void) => {
+        setUes((prev) => {
+            const draft: UE[] = structuredClone(prev);
+            updater(draft);
+            return normalizeUEsWithSubGrades(draft);
+        });
         setHasChanges(true);
     };
 
+    const handleGradeChange = (ueIndex: number, moduleIndex: number, gradeIndex: number, value: string) => {
+        if (semester.locked) return;
+        const currentGrade = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        const numValue = value === "" ? null : parseFloat(value);
+
+        if (numValue !== null && (Number.isNaN(numValue) || numValue < 0 || numValue > currentGrade.maxGrade)) {
+            return;
+        }
+
+        updateUesState((draft) => {
+            draft[ueIndex].modules[moduleIndex].grades[gradeIndex].grade = numValue;
+        });
+    };
+
+    const handleEnableSubGrades = (ueIndex: number, moduleIndex: number, gradeIndex: number) => {
+        if (semester.locked) return;
+        const target = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        const now = Date.now();
+        const defaultMax = target.maxGrade || 20;
+
+        updateUesState((draft) => {
+            const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+            g.subGrades = [
+                {
+                    id: `SUB_${now}_1`,
+                    name: `${g.name} 1`,
+                    grade: g.grade,
+                    maxGrade: defaultMax,
+                    coefficient: 1
+                },
+                {
+                    id: `SUB_${now}_2`,
+                    name: `${g.name} 2`,
+                    grade: null,
+                    maxGrade: defaultMax,
+                    coefficient: 1
+                }
+            ];
+        });
+        setExpandedGrades((prev) => ({ ...prev, [target.id]: true }));
+    };
+
+    const handleDisableSubGrades = (ueIndex: number, moduleIndex: number, gradeIndex: number) => {
+        if (semester.locked) return;
+        const target = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+
+        updateUesState((draft) => {
+            const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+            const computed = calculateSubGradesAverage(g.subGrades, g.maxGrade);
+            g.grade = computed;
+            delete g.subGrades;
+        });
+        setExpandedGrades((prev) => ({ ...prev, [target.id]: false }));
+    };
+
+    const handleAddSubGrade = (ueIndex: number, moduleIndex: number, gradeIndex: number) => {
+        if (semester.locked) return;
+        updateUesState((draft) => {
+            const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+            const list = g.subGrades || [];
+            const nextNum = list.length + 1;
+            list.push({
+                id: `SUB_${Date.now()}_${nextNum}`,
+                name: `${g.name} ${nextNum}`,
+                grade: null,
+                maxGrade: g.maxGrade || 20,
+                coefficient: 1
+            });
+            g.subGrades = list;
+        });
+    };
+
+    const handleRemoveSubGrade = (ueIndex: number, moduleIndex: number, gradeIndex: number, subIndex: number) => {
+        if (semester.locked) return;
+        const target = ues[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        const currentLen = target.subGrades?.length || 0;
+
+        if (currentLen <= 1) {
+            handleDisableSubGrades(ueIndex, moduleIndex, gradeIndex);
+            return;
+        }
+
+        updateUesState((draft) => {
+            const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+            if (g.subGrades) {
+                g.subGrades.splice(subIndex, 1);
+            }
+        });
+    };
+
+    const handleSubGradeFieldChange = (
+        ueIndex: number,
+        moduleIndex: number,
+        gradeIndex: number,
+        subIndex: number,
+        field: keyof SubGradeEntry,
+        rawValue: string
+    ) => {
+        if (semester.locked) return;
+        const targetSub = ues[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+        if (!targetSub) return;
+
+        if (field === "name") {
+            updateUesState((draft) => {
+                const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+                if (sg) sg.name = rawValue;
+            });
+            return;
+        }
+
+        if (field === "grade") {
+            const num = rawValue === "" ? null : parseFloat(rawValue);
+            if (num !== null && (Number.isNaN(num) || num < 0 || num > targetSub.maxGrade)) {
+                return;
+            }
+            updateUesState((draft) => {
+                const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+                if (sg) sg.grade = num;
+            });
+            return;
+        }
+
+        if (field === "maxGrade") {
+            const num = rawValue === "" ? 20 : parseFloat(rawValue);
+            if (Number.isNaN(num) || num <= 0) return;
+            updateUesState((draft) => {
+                const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+                if (sg) {
+                    sg.maxGrade = num;
+                    if (sg.grade !== null && sg.grade > num) {
+                        sg.grade = num;
+                    }
+                }
+            });
+            return;
+        }
+
+        if (field === "coefficient") {
+            const num = rawValue === "" ? 1 : parseFloat(rawValue);
+            if (Number.isNaN(num) || num < 0) return;
+            updateUesState((draft) => {
+                const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+                if (sg) sg.coefficient = num;
+            });
+        }
+    };
+
     const handleSave = async () => {
+        if (semester.locked) return;
         setSaving(true);
         try {
             const response = await fetch("/api/grades/semesters", {
@@ -169,12 +272,142 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
         }
     };
 
-    const semesterAverage = calculateSemesterAverage(ues);
-    const totalECTS = ues.reduce((sum, ue) => sum + ue.ects, 0);
+    const { average: semesterAverage } = calculateSemesterAverage(ues);
+    const totalECTS = ues.reduce((sum, ue) => sum + Math.max(0, ue.ects), 0);
     const ectsObtained = ues.reduce((sum, ue) => {
-        const avg = calculateUEAverage(ue.modules);
+        if (ue.ects <= 0) return sum;
+        const avg = calculateUEAverage(ue);
         return sum + (avg !== null && avg >= 10 ? ue.ects : 0);
     }, 0);
+
+    const renderSubGradesEditor = (
+        ueIndex: number,
+        moduleIndex: number,
+        gradeIndex: number,
+        subGrades: SubGradeEntry[],
+        parentName: string,
+        parentMaxGrade: number
+    ) => {
+        const enteredCount = subGrades.filter((s) => s.grade !== null).length;
+        const computedAvg = calculateSubGradesAverage(subGrades, parentMaxGrade);
+
+        return (
+            <div className="rounded-lg border bg-muted/30 p-3 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-foreground">
+                            Sous-notes pour {parentName}
+                        </span>
+                        <span>({enteredCount}/{subGrades.length} saisies)</span>
+                        {computedAvg !== null && (
+                            <Badge variant="secondary" className="text-xs">
+                                Moyenne : {computedAvg.toFixed(2)}/{parentMaxGrade}
+                            </Badge>
+                        )}
+                    </div>
+                    {!semester.locked && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDisableSubGrades(ueIndex, moduleIndex, gradeIndex)}
+                            className="h-7 text-xs cursor-pointer self-start sm:self-auto"
+                        >
+                            <RotateCcw className="h-3 w-3 mr-1" />
+                            Note unique
+                        </Button>
+                    )}
+                </div>
+
+                <div className="space-y-2">
+                    {subGrades.map((sg, subIndex) => (
+                        <div
+                            key={sg.id}
+                            className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-background p-2 rounded-md border"
+                        >
+                            <Input
+                                type="text"
+                                value={sg.name}
+                                onChange={(e) =>
+                                    handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "name", e.target.value)
+                                }
+                                disabled={semester.locked}
+                                placeholder={`Note ${subIndex + 1}`}
+                                className="h-8 text-xs flex-1 min-w-28"
+                            />
+                            <div className="flex items-center gap-1">
+                                <Input
+                                    type="number"
+                                    min="0"
+                                    max={sg.maxGrade}
+                                    step="0.01"
+                                    value={sg.grade ?? ""}
+                                    onChange={(e) =>
+                                        handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "grade", e.target.value)
+                                    }
+                                    disabled={semester.locked}
+                                    placeholder="-"
+                                    className="w-16 sm:w-20 h-8 text-center text-xs"
+                                />
+                                <span className="text-xs text-muted-foreground">/</span>
+                                <Input
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    value={sg.maxGrade}
+                                    onChange={(e) =>
+                                        handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "maxGrade", e.target.value)
+                                    }
+                                    disabled={semester.locked}
+                                    title="Barème de cette sous-note (ex: 20 ou 10)"
+                                    className="w-14 h-8 text-center text-xs"
+                                />
+                            </div>
+                            <div className="flex items-center gap-1">
+                                <span className="text-xs text-muted-foreground">Coef</span>
+                                <Input
+                                    type="number"
+                                    min="0.1"
+                                    step="0.1"
+                                    value={sg.coefficient}
+                                    onChange={(e) =>
+                                        handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "coefficient", e.target.value)
+                                    }
+                                    disabled={semester.locked}
+                                    className="w-14 h-8 text-center text-xs"
+                                />
+                            </div>
+                            {!semester.locked && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => handleRemoveSubGrade(ueIndex, moduleIndex, gradeIndex, subIndex)}
+                                    className="h-8 w-8 text-muted-foreground hover:text-destructive cursor-pointer shrink-0"
+                                    title="Supprimer cette sous-note"
+                                >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                            )}
+                        </div>
+                    ))}
+                </div>
+
+                {!semester.locked && (
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleAddSubGrade(ueIndex, moduleIndex, gradeIndex)}
+                        className="h-8 text-xs cursor-pointer"
+                    >
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Ajouter une sous-note
+                    </Button>
+                )}
+            </div>
+        );
+    };
 
     return (
         <div className="space-y-4 md:space-y-6">
@@ -189,22 +422,25 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                         <h2 className="text-lg md:text-2xl font-bold">{semester.name}</h2>
                         <p className="text-xs md:text-sm text-muted-foreground">
                             {semester.cursus} • {semester.filiere} • {semester.groupe}
+                            {semester.branch ? ` (${semester.branch})` : ""} • {semester.academicYear}
                         </p>
                     </div>
                 </div>
-                <Button
-                    onClick={handleSave}
-                    disabled={saving || !hasChanges || semester.locked}
-                    size="default"
-                    className="w-full sm:w-auto cursor-pointer"
-                >
-                    {saving ? (
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    ) : (
-                        <Save className="h-4 w-4 mr-2" />
-                    )}
-                    Enregistrer
-                </Button>
+                {!semester.locked && (
+                    <Button
+                        onClick={handleSave}
+                        disabled={saving || !hasChanges || semester.locked}
+                        size="default"
+                        className="w-full sm:w-auto cursor-pointer"
+                    >
+                        {saving ? (
+                            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        ) : (
+                            <Save className="h-4 w-4 mr-2" />
+                        )}
+                        Enregistrer
+                    </Button>
+                )}
             </div>
 
             {/* Summary Card */}
@@ -238,10 +474,11 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
             </Card>
 
             {semester.locked && (
-                <Card className="border-yellow-500 bg-yellow-500/10">
-                    <CardContent className="p-4 text-center">
-                        <p className="text-yellow-700 dark:text-yellow-300">
-                            🔒 Ce semestre est verrouillé. Vous ne pouvez pas modifier les notes.
+                <Card className="border-amber-500/50 bg-amber-500/10">
+                    <CardContent className="p-4 flex items-center justify-center gap-2 text-center">
+                        <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <p className="text-sm text-amber-700 dark:text-amber-300">
+                            L&apos;année académique <strong>{semester.academicYear}</strong> est clôturée. Vos notes sont conservées en lecture seule.
                         </p>
                     </CardContent>
                 </Card>
@@ -259,10 +496,11 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                     </CardContent>
                 </Card>
             ) : (
-                <Accordion type="multiple" className="space-y-3 md:space-y-4" defaultValue={ues.map(ue => ue.id)}>
+                <Accordion type="multiple" className="space-y-3 md:space-y-4" defaultValue={ues.map((ue) => ue.id)}>
                     {ues.map((ue, ueIndex) => {
-                        const ueAverage = calculateUEAverage(ue.modules);
-                        const isValidated = ueAverage !== null && ueAverage >= 10;
+                        const ueAverage = calculateUEAverage(ue);
+                        const isHorsUE = ue.ects <= 0 && ue.coefficient <= 0;
+                        const isValidated = !isHorsUE && ueAverage !== null && ueAverage >= 10;
 
                         return (
                             <AccordionItem key={ue.id} value={ue.id} className="border rounded-lg">
@@ -272,14 +510,20 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                             <Badge variant="outline" className="text-xs">{ue.code}</Badge>
                                             <span className="font-semibold text-sm md:text-base">{ue.name}</span>
                                             <div className="flex gap-1">
-                                                <Badge variant="secondary" className="text-xs">{ue.ects} ECTS</Badge>
-                                                <Badge variant="outline" className="text-xs hidden sm:inline-flex">Coef {ue.coefficient}</Badge>
+                                                <Badge variant="secondary" className="text-xs">
+                                                    {isHorsUE ? "Hors UE" : `${ue.ects} ECTS`}
+                                                </Badge>
+                                                {!isHorsUE && (
+                                                    <Badge variant="outline" className="text-xs hidden sm:inline-flex">
+                                                        Coef {ue.coefficient}
+                                                    </Badge>
+                                                )}
                                             </div>
                                         </div>
                                         <div className="flex items-center gap-2 self-end sm:self-auto">
                                             {ueAverage !== null ? (
                                                 <Badge
-                                                    variant={isValidated ? "default" : "destructive"}
+                                                    variant={isHorsUE ? "secondary" : isValidated ? "default" : "destructive"}
                                                     className="text-sm md:text-base px-2 md:px-3 py-1"
                                                 >
                                                     {ueAverage.toFixed(2)}/20
@@ -298,7 +542,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                 <AccordionContent className="px-3 md:px-6 pb-4 md:pb-6">
                                     <div className="space-y-4 md:space-y-6">
                                         {ue.modules.map((module, moduleIndex) => {
-                                            const moduleAverage = calculateModuleAverage(module.grades);
+                                            const moduleAverage = calculateModuleAverage(module);
 
                                             return (
                                                 <Card key={module.id}>
@@ -312,7 +556,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                             <div className="flex items-center gap-2 self-end sm:self-auto">
                                                                 <Calculator className="h-4 w-4 text-muted-foreground" />
                                                                 {moduleAverage !== null ? (
-                                                                    <span className={`font-bold ${moduleAverage >= 10 ? 'text-green-600' : 'text-red-600'}`}>
+                                                                    <span className={`font-bold ${moduleAverage >= 10 ? "text-green-600" : "text-red-600"}`}>
                                                                         {moduleAverage.toFixed(2)}/20
                                                                     </span>
                                                                 ) : (
@@ -331,9 +575,12 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                 {/* Mobile view - cards */}
                                                                 <div className="md:hidden space-y-3">
                                                                     {module.grades.map((grade, gradeIndex) => {
-                                                                        const normalized = grade.grade !== null
-                                                                            ? (grade.grade / grade.maxGrade) * 20
+                                                                        const hasSubGrades = Boolean(grade.subGrades && grade.subGrades.length > 0);
+                                                                        const effectiveValue = resolveGradeEntryValue(grade);
+                                                                        const normalized = effectiveValue !== null
+                                                                            ? (effectiveValue / grade.maxGrade) * 20
                                                                             : null;
+                                                                        const isExpanded = Boolean(expandedGrades[grade.id]);
 
                                                                         return (
                                                                             <div key={grade.id} className="border rounded-lg p-3 space-y-2">
@@ -345,27 +592,56 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                                 </div>
                                                                                 <div className="flex items-center justify-between gap-2">
                                                                                     <span className="text-xs text-muted-foreground">Coef {grade.coefficient}</span>
-                                                                                    <div className="flex items-center gap-2">
-                                                                                        <Input
-                                                                                            type="number"
-                                                                                            min="0"
-                                                                                            max={grade.maxGrade}
-                                                                                            step="0.01"
-                                                                                            value={grade.grade ?? ""}
-                                                                                            onChange={(e) => handleGradeChange(
-                                                                                                ueIndex,
-                                                                                                moduleIndex,
-                                                                                                gradeIndex,
-                                                                                                e.target.value
-                                                                                            )}
-                                                                                            disabled={semester.locked}
-                                                                                            className="w-16 text-center h-8"
-                                                                                            placeholder="-"
-                                                                                        />
+                                                                                    <div className="flex items-center gap-1.5">
+                                                                                        {hasSubGrades ? (
+                                                                                            <Button
+                                                                                                type="button"
+                                                                                                variant="secondary"
+                                                                                                size="sm"
+                                                                                                onClick={() => toggleExpanded(grade.id)}
+                                                                                                className="h-8 text-xs cursor-pointer gap-1"
+                                                                                            >
+                                                                                                <span className="font-semibold">
+                                                                                                    {effectiveValue !== null ? effectiveValue.toFixed(2) : "-"}
+                                                                                                </span>
+                                                                                                <span className="text-muted-foreground">
+                                                                                                    ({grade.subGrades!.filter((s) => s.grade !== null).length}/{grade.subGrades!.length})
+                                                                                                </span>
+                                                                                                {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                                                                                            </Button>
+                                                                                        ) : (
+                                                                                            <>
+                                                                                                <Input
+                                                                                                    type="number"
+                                                                                                    min="0"
+                                                                                                    max={grade.maxGrade}
+                                                                                                    step="0.01"
+                                                                                                    value={grade.grade ?? ""}
+                                                                                                    onChange={(e) =>
+                                                                                                        handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
+                                                                                                    }
+                                                                                                    disabled={semester.locked}
+                                                                                                    className="w-16 text-center h-8"
+                                                                                                    placeholder="-"
+                                                                                                />
+                                                                                                {!semester.locked && (
+                                                                                                    <Button
+                                                                                                        type="button"
+                                                                                                        variant="ghost"
+                                                                                                        size="icon"
+                                                                                                        onClick={() => handleEnableSubGrades(ueIndex, moduleIndex, gradeIndex)}
+                                                                                                        title="Décomposer en plusieurs sous-notes (ex: TD 1, TD 2...)"
+                                                                                                        className="h-8 w-8 cursor-pointer text-muted-foreground hover:text-primary"
+                                                                                                    >
+                                                                                                        <ListPlus className="h-4 w-4" />
+                                                                                                    </Button>
+                                                                                                )}
+                                                                                            </>
+                                                                                        )}
                                                                                         <span className="text-xs text-muted-foreground">/{grade.maxGrade}</span>
                                                                                         <span className="text-xs">→</span>
                                                                                         {normalized !== null ? (
-                                                                                            <span className={`font-medium text-sm ${normalized >= 10 ? 'text-green-600' : 'text-red-600'}`}>
+                                                                                            <span className={`font-medium text-sm ${normalized >= 10 ? "text-green-600" : "text-red-600"}`}>
                                                                                                 {normalized.toFixed(1)}
                                                                                             </span>
                                                                                         ) : (
@@ -373,6 +649,18 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                                         )}
                                                                                     </div>
                                                                                 </div>
+                                                                                {hasSubGrades && isExpanded && (
+                                                                                    <div className="pt-2">
+                                                                                        {renderSubGradesEditor(
+                                                                                            ueIndex,
+                                                                                            moduleIndex,
+                                                                                            gradeIndex,
+                                                                                            grade.subGrades!,
+                                                                                            grade.name,
+                                                                                            grade.maxGrade
+                                                                                        )}
+                                                                                    </div>
+                                                                                )}
                                                                             </div>
                                                                         );
                                                                     })}
@@ -386,61 +674,109 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
                                                                                 <TableHead>Évaluation</TableHead>
                                                                                 <TableHead>Type</TableHead>
                                                                                 <TableHead className="text-center">Coef</TableHead>
-                                                                                <TableHead className="text-center">Note</TableHead>
+                                                                                <TableHead className="text-center">Note / Sous-notes</TableHead>
                                                                                 <TableHead className="text-center">Max</TableHead>
                                                                                 <TableHead className="text-center">/20</TableHead>
                                                                             </TableRow>
                                                                         </TableHeader>
                                                                         <TableBody>
                                                                             {module.grades.map((grade, gradeIndex) => {
-                                                                                const normalized = grade.grade !== null
-                                                                                    ? (grade.grade / grade.maxGrade) * 20
+                                                                                const hasSubGrades = Boolean(grade.subGrades && grade.subGrades.length > 0);
+                                                                                const effectiveValue = resolveGradeEntryValue(grade);
+                                                                                const normalized = effectiveValue !== null
+                                                                                    ? (effectiveValue / grade.maxGrade) * 20
                                                                                     : null;
+                                                                                const isExpanded = Boolean(expandedGrades[grade.id]);
 
                                                                                 return (
-                                                                                    <TableRow key={grade.id}>
-                                                                                        <TableCell className="font-medium">
-                                                                                            {grade.name}
-                                                                                        </TableCell>
-                                                                                        <TableCell>
-                                                                                            <Badge variant="outline" className="text-xs">
-                                                                                                {getGradeTypeLabel(grade.type)}
-                                                                                            </Badge>
-                                                                                        </TableCell>
-                                                                                        <TableCell className="text-center">
-                                                                                            {grade.coefficient}
-                                                                                        </TableCell>
-                                                                                        <TableCell className="text-center">
-                                                                                            <Input
-                                                                                                type="number"
-                                                                                                min="0"
-                                                                                                max={grade.maxGrade}
-                                                                                                step="0.01"
-                                                                                                value={grade.grade ?? ""}
-                                                                                                onChange={(e) => handleGradeChange(
-                                                                                                    ueIndex,
-                                                                                                    moduleIndex,
-                                                                                                    gradeIndex,
-                                                                                                    e.target.value
+                                                                                    <Fragment key={grade.id}>
+                                                                                        <TableRow>
+                                                                                            <TableCell className="font-medium">
+                                                                                                {grade.name}
+                                                                                            </TableCell>
+                                                                                            <TableCell>
+                                                                                                <Badge variant="outline" className="text-xs">
+                                                                                                    {getGradeTypeLabel(grade.type)}
+                                                                                                </Badge>
+                                                                                            </TableCell>
+                                                                                            <TableCell className="text-center">
+                                                                                                {grade.coefficient}
+                                                                                            </TableCell>
+                                                                                            <TableCell className="text-center">
+                                                                                                {hasSubGrades ? (
+                                                                                                    <Button
+                                                                                                        type="button"
+                                                                                                        variant="secondary"
+                                                                                                        size="sm"
+                                                                                                        onClick={() => toggleExpanded(grade.id)}
+                                                                                                        className="cursor-pointer gap-1.5"
+                                                                                                    >
+                                                                                                        <span className="font-semibold">
+                                                                                                            {effectiveValue !== null ? effectiveValue.toFixed(2) : "-"}
+                                                                                                        </span>
+                                                                                                        <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                                                                                            ∑ {grade.subGrades!.filter((s) => s.grade !== null).length}/{grade.subGrades!.length} notes
+                                                                                                        </Badge>
+                                                                                                        {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                                                                                                    </Button>
+                                                                                                ) : (
+                                                                                                    <div className="inline-flex items-center justify-center gap-1.5">
+                                                                                                        <Input
+                                                                                                            type="number"
+                                                                                                            min="0"
+                                                                                                            max={grade.maxGrade}
+                                                                                                            step="0.01"
+                                                                                                            value={grade.grade ?? ""}
+                                                                                                            onChange={(e) =>
+                                                                                                                handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
+                                                                                                            }
+                                                                                                            disabled={semester.locked}
+                                                                                                            className="w-20 text-center"
+                                                                                                            placeholder="-"
+                                                                                                        />
+                                                                                                        {!semester.locked && (
+                                                                                                            <Button
+                                                                                                                type="button"
+                                                                                                                variant="ghost"
+                                                                                                                size="icon"
+                                                                                                                onClick={() => handleEnableSubGrades(ueIndex, moduleIndex, gradeIndex)}
+                                                                                                                title="Décomposer en plusieurs sous-notes (ex: TD 1, TD 2...)"
+                                                                                                                className="h-8 w-8 cursor-pointer text-muted-foreground hover:text-primary"
+                                                                                                            >
+                                                                                                                <ListPlus className="h-4 w-4" />
+                                                                                                            </Button>
+                                                                                                        )}
+                                                                                                    </div>
                                                                                                 )}
-                                                                                                disabled={semester.locked}
-                                                                                                className="w-20 text-center mx-auto"
-                                                                                                placeholder="-"
-                                                                                            />
-                                                                                        </TableCell>
-                                                                                        <TableCell className="text-center text-muted-foreground">
-                                                                                            /{grade.maxGrade}
-                                                                                        </TableCell>
-                                                                                        <TableCell className="text-center">
-                                                                                            {normalized !== null ? (
-                                                                                                <span className={`font-medium ${normalized >= 10 ? 'text-green-600' : 'text-red-600'}`}>
-                                                                                                    {normalized.toFixed(2)}
-                                                                                                </span>
-                                                                                            ) : (
-                                                                                                <span className="text-muted-foreground">-</span>
-                                                                                            )}
-                                                                                        </TableCell>
-                                                                                    </TableRow>
+                                                                                            </TableCell>
+                                                                                            <TableCell className="text-center text-muted-foreground">
+                                                                                                /{grade.maxGrade}
+                                                                                            </TableCell>
+                                                                                            <TableCell className="text-center">
+                                                                                                {normalized !== null ? (
+                                                                                                    <span className={`font-medium ${normalized >= 10 ? "text-green-600" : "text-red-600"}`}>
+                                                                                                        {normalized.toFixed(2)}
+                                                                                                    </span>
+                                                                                                ) : (
+                                                                                                    <span className="text-muted-foreground">-</span>
+                                                                                                )}
+                                                                                            </TableCell>
+                                                                                        </TableRow>
+                                                                                        {hasSubGrades && isExpanded && (
+                                                                                            <TableRow className="hover:bg-transparent">
+                                                                                                <TableCell colSpan={6} className="pt-1 pb-3">
+                                                                                                    {renderSubGradesEditor(
+                                                                                                        ueIndex,
+                                                                                                        moduleIndex,
+                                                                                                        gradeIndex,
+                                                                                                        grade.subGrades!,
+                                                                                                        grade.name,
+                                                                                                        grade.maxGrade
+                                                                                                    )}
+                                                                                                </TableCell>
+                                                                                            </TableRow>
+                                                                                        )}
+                                                                                    </Fragment>
                                                                                 );
                                                                             })}
                                                                         </TableBody>
@@ -462,7 +798,7 @@ export default function SemesterGradesEditor({ semester, onBack, onUpdate }: Sem
 
             {/* Save button at bottom */}
             {hasChanges && !semester.locked && (
-                <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6">
+                <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 z-40">
                     <Button
                         onClick={handleSave}
                         disabled={saving}
