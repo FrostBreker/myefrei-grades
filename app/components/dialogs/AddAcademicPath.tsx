@@ -15,7 +15,7 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/c
 import {loadAvailableTemplates} from "@components/client_functions/templates";
 import {TemplateOption} from "@components/client_types/templates";
 import {AcademicPath} from "@lib/grades/types";
-import {isAcademicYearLocked} from "@lib/grades/utils";
+import {getDisplaySemesterShortLabel, isAcademicYearLocked} from "@lib/grades/utils";
 
 type AddAcademicPathProps = {
     onPathAdded: () => void;
@@ -205,14 +205,14 @@ function AddAcademicPath({onPathAdded, existingPaths = [], disabled}: AddAcademi
 
                                                         <div className="flex flex-wrap gap-2">
                                                             {option.hasS1 ? (
-                                                                <Badge className="bg-green-500 text-xs">S1 ✓</Badge>
+                                                                <Badge className="bg-green-500 text-xs">{getDisplaySemesterShortLabel(option.filiere, 1)} ✓</Badge>
                                                             ) : (
-                                                                <Badge variant="outline" className="text-xs text-muted-foreground">S1 ✕</Badge>
+                                                                <Badge variant="outline" className="text-xs text-muted-foreground">{getDisplaySemesterShortLabel(option.filiere, 1)} ✕</Badge>
                                                             )}
                                                             {option.hasS2 ? (
-                                                                <Badge className="bg-blue-500 text-xs">S2 ✓</Badge>
+                                                                <Badge className="bg-blue-500 text-xs">{getDisplaySemesterShortLabel(option.filiere, 2)} ✓</Badge>
                                                             ) : (
-                                                                <Badge variant="outline" className="text-xs text-muted-foreground">S2 à venir</Badge>
+                                                                <Badge variant="outline" className="text-xs text-muted-foreground">{getDisplaySemesterShortLabel(option.filiere, 2)} à venir</Badge>
                                                             )}
                                                             {option.branches && option.branches.length > 0 && (
                                                                 <Badge variant="outline" className="text-xs">

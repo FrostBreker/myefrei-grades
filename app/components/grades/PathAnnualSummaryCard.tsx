@@ -16,7 +16,11 @@ import {
 } from "@/components/ui/dialog";
 import { Award, CheckCircle2, Edit3, Loader2, Lock, Trash2, Trophy } from "lucide-react";
 import { AcademicPath, StudentOfficialRankingView, UserSemester } from "@lib/grades/types";
-import { getAcademicYearLockDate, isAcademicYearLocked } from "@lib/grades/utils";
+import {
+    getAcademicYearLockDate,
+    getDisplaySemesterShortLabel,
+    isAcademicYearLocked
+} from "@lib/grades/utils";
 
 interface PathAnnualSummaryCardProps {
     path: AcademicPath;
@@ -226,7 +230,11 @@ export default function PathAnnualSummaryCard({
                                 {totalEctsTarget > 0 ? `${totalEctsObtained}/${totalEctsTarget}` : "-"}
                             </div>
                             <div className="text-[11px] text-muted-foreground">
-                                {semAvgs.length === 2 ? "S1 + S2" : semAvgs.length === 1 ? "Provisoire (1 sem.)" : "En attente"}
+                                {semAvgs.length === 2
+                                    ? `${getDisplaySemesterShortLabel(path.filiere, 1)} + ${getDisplaySemesterShortLabel(path.filiere, 2)}`
+                                    : semAvgs.length === 1
+                                        ? "Provisoire (1 sem.)"
+                                        : "En attente"}
                             </div>
                         </div>
 

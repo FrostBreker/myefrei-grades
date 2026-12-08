@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { Plus, Trash2, Shield, Loader2, Calendar, BookOpen, Pencil } from "lucide-react";
 import { AcademicYearTemplate } from "@lib/grades/types";
+import { getDisplaySemesterShortLabel } from "@lib/grades/utils";
 import Link from "next/link";
 
 export default function YearTemplatesListPage() {
@@ -156,20 +157,20 @@ export default function YearTemplatesListPage() {
                                                     <div className="flex gap-2">
                                                         {hasS1 ? (
                                                             <Badge className="bg-green-500">
-                                                                S1 ({s1?.ues.length} UEs, {s1?.totalECTS} ECTS)
+                                                                {getDisplaySemesterShortLabel(template.filiere, 1)} ({s1?.ues.length} UEs, {s1?.totalECTS} ECTS)
                                                             </Badge>
                                                         ) : (
                                                             <Badge variant="outline" className="text-muted-foreground">
-                                                                S1 ✕
+                                                                {getDisplaySemesterShortLabel(template.filiere, 1)} ✕
                                                             </Badge>
                                                         )}
                                                         {hasS2 ? (
                                                             <Badge className="bg-blue-500">
-                                                                S2 ({s2?.ues.length} UEs, {s2?.totalECTS} ECTS)
+                                                                {getDisplaySemesterShortLabel(template.filiere, 2)} ({s2?.ues.length} UEs, {s2?.totalECTS} ECTS)
                                                             </Badge>
                                                         ) : (
                                                             <Badge variant="outline" className="text-muted-foreground">
-                                                                S2 ✕
+                                                                {getDisplaySemesterShortLabel(template.filiere, 2)} ✕
                                                             </Badge>
                                                         )}
                                                     </div>
