@@ -1,0 +1,387 @@
+import {ObjectId} from "mongodb";
+import clientPromise from "@lib/mongodb";
+import {DEFAULT_MOBILITY_DESTINATIONS} from "@lib/mobility/defaultDestinations";
+import {
+    AutoDetectedAverages,
+    MobilityDestination,
+    MobilityDestinationDB,
+    MobilityOverviewResponse,
+    MobilityProfile,
+    MobilityProfileDB,
+    OrientationBreakdown,
+} from "@lib/mobility/types";
+import {
+    computeAcademicScore,
+    evaluateUserMobility,
+    LiveCohortCandidate,
+    resolveEffectiveAverages,
+    runLiveCohortSimulation,
+} from "@lib/mobility/simulator";
+
+const DESTINATIONS_COLLECTION = "mobilityDestinations";
+const PROFILES_COLLECTION = "mobilityProfiles";
+
+function serializeDestination(doc: MobilityDestinationDB): MobilityDestination {
+    return {
+        _id: doc._id?.toString(),
+        slug: doc.slug,
+        country: doc.country,
+        city: doc.city,
+        universityName: doc.universityName,
+        region: doc.region,
+        flag: doc.flag,
+        isEU: doc.isEU,
+        isOpen: doc.isOpen,
+        quotaMin: doc.quotaMin,
+        quotaMax: doc.quotaMax,
+        additionalCostEur: doc.additionalCostEur,
+        minPassportExpiry: doc.minPassportExpiry,
+        financialProofEur: doc.financialProofEur,
+        financialProofNote: doc.financialProofNote,
+        medicalExamRequired: doc.medicalExamRequired,
+        englishRequirement: doc.englishRequirement,
+        selectivity: doc.selectivity,
+        refAverage2029: doc.refAverage2029,
+        refRankMin: doc.refRankMin,
+        refRankMax: doc.refRankMax,
+        refNotes: doc.refNotes,
+        updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
+    };
+}
+
+function defaultMobilityProfile(userId: string, isP2: boolean): MobilityProfile {
+    return {
+        userId,
+        orientation: "UNDECIDED",
+        entryTrack: "P1",
+        isP2Pool: isP2,
+        customAverages: {
+            s1: null,
+            s2: null,
+            s3: null,
+        },
+        hasValidPassport: true,
+        passportExpiry: null,
+        financialCapacityEur: null,
+        medicalOk: true,
+        englishTest: "NONE",
+        englishScore: null,
+        unexcusedAbsences: 0,
+        wishes: [],
+    };
+}
+
+function serializeProfile(doc: MobilityProfileDB, isP2Fallback: boolean): MobilityProfile {
+    return {
+        userId: doc.userId.toString(),
+        orientation: doc.orientation ?? "UNDECIDED",
+        entryTrack: doc.entryTrack ?? "P1",
+        isP2Pool: typeof doc.isP2Pool === "boolean" ? doc.isP2Pool : isP2Fallback,
+        customAverages: {
+            s1: doc.customAverages?.s1 ?? null,
+            s2: doc.customAverages?.s2 ?? null,
+            s3: doc.customAverages?.s3 ?? null,
+        },
+        hasValidPassport: doc.hasValidPassport ?? true,
+        passportExpiry: doc.passportExpiry ?? null,
+        financialCapacityEur: doc.financialCapacityEur ?? null,
+        medicalOk: doc.medicalOk ?? true,
+        englishTest: doc.englishTest ?? "NONE",
+        englishScore: doc.englishScore ?? null,
+        unexcusedAbsences: doc.unexcusedAbsences ?? 0,
+        wishes: Array.isArray(doc.wishes) ? doc.wishes : [],
+        updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
+    };
+}
+
+export async function getMobilityDestinations(): Promise<MobilityDestination[]> {
+    const client = await clientPromise;
+    const db = client.db();
+    const col = db.collection<MobilityDestinationDB>(DESTINATIONS_COLLECTION);
+
+    const count = await col.countDocuments();
+    if (count === 0) {
+        const now = new Date();
+        await col.insertMany(
+            DEFAULT_MOBILITY_DESTINATIONS.map((dest) => ({
+                ...dest,
+                updatedAt: now,
+            }))
+        );
+    }
+
+    const docs = await col.find({}).sort({refAverage2029: -1, country: 1}).toArray();
+    return docs.map(serializeDestination);
+}
+
+export async function upsertMobilityDestination(
+    dest: Omit<MobilityDestination, "_id" | "updatedAt">
+): Promise<MobilityDestination> {
+    const client = await clientPromise;
+    const db = client.db();
+    const col = db.collection<MobilityDestinationDB>(DESTINATIONS_COLLECTION);
+
+    const now = new Date();
+    await col.updateOne(
+        {slug: dest.slug},
+        {
+            $set: {
+                ...dest,
+                updatedAt: now,
+            },
+        },
+        {upsert: true}
+    );
+
+    const updated = await col.findOne({slug: dest.slug});
+    if (!updated) {
+        throw new Error("Impossible de récupérer la destination mise à jour");
+    }
+    return serializeDestination(updated);
+}
+
+export async function deleteMobilityDestination(slug: string): Promise<boolean> {
+    const client = await clientPromise;
+    const db = client.db();
+    const res = await db.collection<MobilityDestinationDB>(DESTINATIONS_COLLECTION).deleteOne({slug});
+    return res.deletedCount > 0;
+}
+
+export async function resetDefaultDestinations(): Promise<MobilityDestination[]> {
+    const client = await clientPromise;
+    const db = client.db();
+    const col = db.collection<MobilityDestinationDB>(DESTINATIONS_COLLECTION);
+    const now = new Date();
+
+    for (const dest of DEFAULT_MOBILITY_DESTINATIONS) {
+        await col.updateOne(
+            {slug: dest.slug},
+            {$set: {...dest, updatedAt: now}},
+            {upsert: true}
+        );
+    }
+
+    return getMobilityDestinations();
+}
+
+export async function detectUserAveragesBatch(
+    userIds: string[]
+): Promise<Map<string, AutoDetectedAverages>> {
+    const result = new Map<string, AutoDetectedAverages>();
+    if (userIds.length === 0) return result;
+
+    const client = await clientPromise;
+    const db = client.db();
+    const objectIds = userIds
+        .filter((id) => ObjectId.isValid(id))
+        .map((id) => new ObjectId(id));
+
+    const [semesters, academicProfiles] = await Promise.all([
+        db
+            .collection("userSemesters")
+            .find(
+                {userId: {$in: objectIds}},
+                {projection: {userId: 1, filiere: 1, semester: 1, academicYear: 1, average: 1}}
+            )
+            .sort({academicYear: -1})
+            .toArray(),
+        db
+            .collection("academicProfiles")
+            .find(
+                {userId: {$in: objectIds}},
+                {projection: {userId: 1, paths: 1}}
+            )
+            .toArray(),
+    ]);
+
+    for (const uid of userIds) {
+        result.set(uid, {s1: null, s2: null, s3: null, isP2: false, latestLevel: null});
+    }
+
+    for (const ap of academicProfiles) {
+        const uid = ap.userId.toString();
+        const entry = result.get(uid);
+        if (!entry || !Array.isArray(ap.paths)) continue;
+
+        const hasP2 = ap.paths.some((p: { filiere?: string }) => p.filiere === "P2");
+        if (hasP2) {
+            entry.isP2 = true;
+            entry.latestLevel = "P2";
+        } else if (ap.paths.length > 0) {
+            const sorted = [...ap.paths].sort((a: { academicYear?: string }, b: { academicYear?: string }) =>
+                (b.academicYear ?? "").localeCompare(a.academicYear ?? "")
+            );
+            entry.latestLevel = sorted[0]?.filiere ?? null;
+        }
+    }
+
+    for (const sem of semesters) {
+        const uid = sem.userId.toString();
+        const entry = result.get(uid);
+        if (!entry) continue;
+
+        if (sem.filiere === "P2") {
+            entry.isP2 = true;
+            entry.latestLevel = "P2";
+        }
+
+        const avg = typeof sem.average === "number" && Number.isFinite(sem.average) ? sem.average : null;
+        if (avg === null) continue;
+
+        if (sem.filiere === "P1" && sem.semester === 1 && entry.s1 === null) {
+            entry.s1 = Math.round(avg * 100) / 100;
+        } else if (sem.filiere === "P1" && sem.semester === 2 && entry.s2 === null) {
+            entry.s2 = Math.round(avg * 100) / 100;
+        } else if (sem.filiere === "P2" && sem.semester === 1 && entry.s3 === null) {
+            entry.s3 = Math.round(avg * 100) / 100;
+        }
+    }
+
+    return result;
+}
+
+export async function saveMobilityProfile(
+    userId: string,
+    payload: Partial<Omit<MobilityProfile, "userId" | "isP2Pool" | "updatedAt">>
+): Promise<MobilityProfile> {
+    const client = await clientPromise;
+    const db = client.db();
+    const userObjectId = new ObjectId(userId);
+
+    const autoMap = await detectUserAveragesBatch([userId]);
+    const auto = autoMap.get(userId) ?? {s1: null, s2: null, s3: null, isP2: false, latestLevel: null};
+
+    const existing = await db
+        .collection<MobilityProfileDB>(PROFILES_COLLECTION)
+        .findOne({userId: userObjectId});
+    const base = existing ? serializeProfile(existing, auto.isP2) : defaultMobilityProfile(userId, auto.isP2);
+
+    const cleanNum = (v: unknown): number | null => {
+        if (v === null || v === undefined || v === "") return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(0, Math.min(20, Math.round(n * 100) / 100)) : null;
+    };
+
+    const dedupWishes = Array.isArray(payload.wishes)
+        ? Array.from(new Set(payload.wishes.filter((w): w is string => typeof w === "string" && w.length > 0)))
+        : base.wishes;
+
+    const updatedDoc: Omit<MobilityProfileDB, "_id"> = {
+        userId: userObjectId,
+        orientation: payload.orientation ?? base.orientation,
+        entryTrack: payload.entryTrack ?? base.entryTrack,
+        isP2Pool: auto.isP2,
+        customAverages: {
+            s1: payload.customAverages !== undefined ? cleanNum(payload.customAverages.s1) : base.customAverages.s1,
+            s2: payload.customAverages !== undefined ? cleanNum(payload.customAverages.s2) : base.customAverages.s2,
+            s3: payload.customAverages !== undefined ? cleanNum(payload.customAverages.s3) : base.customAverages.s3,
+        },
+        hasValidPassport: payload.hasValidPassport !== undefined ? Boolean(payload.hasValidPassport) : base.hasValidPassport,
+        passportExpiry: payload.passportExpiry !== undefined ? (payload.passportExpiry || null) : base.passportExpiry,
+        financialCapacityEur:
+            payload.financialCapacityEur !== undefined
+                ? payload.financialCapacityEur === null || payload.financialCapacityEur === ("" as unknown)
+                    ? null
+                    : Math.max(0, Math.round(Number(payload.financialCapacityEur)))
+                : base.financialCapacityEur,
+        medicalOk: payload.medicalOk !== undefined ? Boolean(payload.medicalOk) : base.medicalOk,
+        englishTest: payload.englishTest ?? base.englishTest,
+        englishScore:
+            payload.englishScore !== undefined
+                ? payload.englishScore === null || payload.englishScore === ("" as unknown)
+                    ? null
+                    : Math.max(0, Number(payload.englishScore))
+                : base.englishScore,
+        unexcusedAbsences:
+            payload.unexcusedAbsences !== undefined
+                ? Math.max(0, Math.round(Number(payload.unexcusedAbsences) || 0))
+                : base.unexcusedAbsences,
+        wishes: dedupWishes,
+        updatedAt: new Date(),
+    };
+
+    await db.collection<MobilityProfileDB>(PROFILES_COLLECTION).updateOne(
+        {userId: userObjectId},
+        {$set: updatedDoc},
+        {upsert: true}
+    );
+
+    return serializeProfile(updatedDoc, auto.isP2);
+}
+
+export async function getMobilityOverviewForUser(userId: string): Promise<MobilityOverviewResponse> {
+    const client = await clientPromise;
+    const db = client.db();
+
+    const [destinations, allProfileDocs] = await Promise.all([
+        getMobilityDestinations(),
+        db.collection<MobilityProfileDB>(PROFILES_COLLECTION).find({}).toArray(),
+    ]);
+
+    const allUserIds = Array.from(new Set([userId, ...allProfileDocs.map((p) => p.userId.toString())]));
+    const autoMap = await detectUserAveragesBatch(allUserIds);
+
+    const userAuto = autoMap.get(userId) ?? {s1: null, s2: null, s3: null, isP2: false, latestLevel: null};
+    const userDoc = allProfileDocs.find((p) => p.userId.toString() === userId);
+    const userProfile = userDoc
+        ? {...serializeProfile(userDoc, userAuto.isP2), isP2Pool: userAuto.isP2}
+        : defaultMobilityProfile(userId, userAuto.isP2);
+
+    // Orientation breakdown across all saved profiles + build live P2 CLASSIQUE pool
+    const orientationBreakdown: OrientationBreakdown = {
+        classique: 0,
+        apprentissage: 0,
+        undecided: 0,
+        total: allProfileDocs.length,
+        p2PoolCount: 0,
+    };
+
+    const liveCandidates: LiveCohortCandidate[] = [];
+
+    for (const doc of allProfileDocs) {
+        const uid = doc.userId.toString();
+        const auto = autoMap.get(uid) ?? {s1: null, s2: null, s3: null, isP2: false, latestLevel: null};
+        const prof = serializeProfile(doc, auto.isP2);
+        const isInP2Pool = auto.isP2;
+
+        if (prof.orientation === "CLASSIQUE") {
+            orientationBreakdown.classique += 1;
+        } else if (prof.orientation === "APPRENTISSAGE") {
+            orientationBreakdown.apprentissage += 1;
+        } else {
+            orientationBreakdown.undecided += 1;
+        }
+
+        // Only P2 CLASSIQUE students with at least 1 wish and a computable score enter the live S5 pool
+        if (isInP2Pool && prof.orientation === "CLASSIQUE" && prof.wishes.length > 0) {
+            const effAvg = resolveEffectiveAverages(prof, auto);
+            const {score} = computeAcademicScore(prof.entryTrack, effAvg);
+            if (score !== null) {
+                liveCandidates.push({
+                    userId: uid,
+                    academicScore: score,
+                    unexcusedAbsences: prof.unexcusedAbsences,
+                    wishes: prof.wishes,
+                    hasValidPassport: prof.hasValidPassport,
+                    passportExpiry: prof.passportExpiry,
+                    financialCapacityEur: prof.financialCapacityEur,
+                    medicalOk: prof.medicalOk,
+                });
+            }
+        }
+    }
+
+    orientationBreakdown.p2PoolCount = liveCandidates.length;
+
+    const liveSim = runLiveCohortSimulation(destinations, liveCandidates, userId);
+    const evaluation = evaluateUserMobility(userProfile, userAuto, destinations, liveSim);
+
+    return {
+        profile: userProfile,
+        autoAverages: userAuto,
+        destinations,
+        evaluation,
+        liveStats: liveSim.liveStats,
+        orientationBreakdown,
+    };
+}
