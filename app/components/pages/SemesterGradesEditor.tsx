@@ -32,7 +32,8 @@ import {
     ChevronUp,
     RotateCcw,
     Lock,
-    FlaskConical
+    FlaskConical,
+    ClipboardPaste
 } from "lucide-react";
 import { UserSemester, UE, SubGradeEntry } from "@lib/grades/types";
 import {
@@ -51,12 +52,14 @@ import {
     fillMissingGrades
 } from "@lib/grades/whatIf";
 import WhatIfPanel from "@components/grades/WhatIfPanel";
+import ImportMyEfreiDialog from "@components/grades/ImportMyEfreiDialog";
 
 interface SemesterGradesEditorProps {
     semester: UserSemester;
     onBack: () => void;
     onUpdate: (semester: UserSemester) => void;
     initialSimulationMode?: boolean;
+    initialOpenImport?: boolean;
 }
 
 const getGradeTypeLabel = (type: string): string => {
@@ -78,10 +81,14 @@ export default function SemesterGradesEditor({
     semester,
     onBack,
     onUpdate,
-    initialSimulationMode = false
+    initialSimulationMode = false,
+    initialOpenImport = false
 }: SemesterGradesEditorProps) {
     const [ues, setUes] = useState<UE[]>(() => normalizeUEsWithSubGrades(semester.ues));
     const [isSimulating, setIsSimulating] = useState<boolean>(initialSimulationMode);
+    const [importDialogOpen, setImportDialogOpen] = useState<boolean>(
+        initialOpenImport && !semester.locked && !initialSimulationMode
+    );
     const [simulatedUes, setSimulatedUes] = useState<UE[]>(() => normalizeUEsWithSubGrades(semester.ues));
     const [cohortDistribution, setCohortDistribution] = useState<CohortDistributionPayload | null>(null);
     const [cohortLoaded, setCohortLoaded] = useState(false);
@@ -330,7 +337,7 @@ export default function SemesterGradesEditor({
         }
     };
 
-    const handleSave = async () => {
+    const saveUesToServer = async (targetUes: UE[]) => {
         if (semester.locked) return;
         setSaving(true);
         try {
@@ -339,7 +346,7 @@ export default function SemesterGradesEditor({
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     semesterId: semester._id,
-                    ues
+                    ues: targetUes
                 })
             });
 
@@ -357,6 +364,21 @@ export default function SemesterGradesEditor({
             alert("❌ Erreur lors de l'enregistrement");
         } finally {
             setSaving(false);
+        }
+    };
+
+    const handleSave = async () => {
+        await saveUesToServer(ues);
+    };
+
+    const handleApplyImportedGrades = async (updatedUes: UE[], saveImmediately: boolean) => {
+        if (semester.locked) return;
+        setUes(updatedUes);
+        setSimulatedUes(structuredClone(updatedUes));
+        if (saveImmediately) {
+            await saveUesToServer(updatedUes);
+        } else {
+            setHasChanges(true);
         }
     };
 
@@ -551,6 +573,18 @@ export default function SemesterGradesEditor({
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                    {!semester.locked && !isSimulating && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="default"
+                            onClick={() => setImportDialogOpen(true)}
+                            className="flex-1 sm:flex-none cursor-pointer"
+                        >
+                            <ClipboardPaste className="h-4 w-4 mr-2" />
+                            Importer MyEFREI
+                        </Button>
+                    )}
                     <Button
                         type="button"
                         variant={isSimulating ? "default" : "outline"}
@@ -582,6 +616,16 @@ export default function SemesterGradesEditor({
                     )}
                 </div>
             </div>
+
+            {!semester.locked && (
+                <ImportMyEfreiDialog
+                    open={importDialogOpen}
+                    onOpenChange={setImportDialogOpen}
+                    semesterLabel={getDisplaySemesterLabel(semester.filiere, semester.semester)}
+                    ues={ues}
+                    onApplyGrades={handleApplyImportedGrades}
+                />
+            )}
 
             {/* Summary Card */}
             <Card className={isSimulating ? "border-violet-500/40" : undefined}>
