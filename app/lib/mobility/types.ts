@@ -1,6 +1,7 @@
 import {ObjectId} from "mongodb";
 
 export type MobilityOrientation = "CLASSIQUE" | "APPRENTISSAGE" | "UNDECIDED";
+export type MobilityMajorTrack = "APPRENTISSAGE" | "CLASSIQUE";
 export type MobilityEntryTrack = "P1" | "P1D" | "P2_NEW";
 export type MobilityRegion = "Amérique du Nord" | "Europe" | "Asie" | "Afrique";
 export type MobilitySelectivity = "tres_haute" | "haute" | "moyenne" | "accessible";
@@ -29,6 +30,17 @@ export interface MobilityDestination {
     refAverage2029: number;
     refRankMin: number;
     refRankMax: number;
+    refMaxAvg2029?: number;
+    refMinAvg2029?: number;
+    placed2029?: number;
+    remaining2029?: number;
+    quotaReached2029?: boolean;
+    rankBands2029?: {
+        r1_100: number;
+        r101_200: number;
+        r201_300: number;
+        r301_plus: number;
+    };
     refNotes: string;
     updatedAt?: string;
 }
@@ -38,9 +50,48 @@ export interface MobilityDestinationDB extends Omit<MobilityDestination, "_id" |
     updatedAt: Date;
 }
 
+export interface MobilityMajor {
+    _id?: string;
+    slug: string;
+    name: string;
+    shortName: string;
+    track: MobilityMajorTrack;
+    startLevel: "I1" | "I2";
+    isEnglish?: boolean;
+    description: string;
+    isOpen: boolean;
+    updatedAt?: string;
+}
+
+export interface MobilityMinor {
+    slug: string;
+    name: string;
+}
+
+export interface MinorBreakdownItem {
+    slug: string;
+    name: string;
+    count: number;
+}
+
+export interface MobilityMajorDB extends Omit<MobilityMajor, "_id" | "updatedAt"> {
+    _id?: ObjectId;
+    updatedAt: Date;
+}
+
+export interface MajorBreakdownItem {
+    slug: string;
+    name: string;
+    shortName: string;
+    track: MobilityMajorTrack;
+    count: number;
+}
+
 export interface MobilityProfile {
     userId: string;
     orientation: MobilityOrientation;
+    majorSlug: string | null;
+    minorSlug: string | null;
     entryTrack: MobilityEntryTrack;
     isP2Pool: boolean;
     customAverages: {
@@ -132,7 +183,11 @@ export interface MobilityOverviewResponse {
     profile: MobilityProfile;
     autoAverages: AutoDetectedAverages;
     destinations: MobilityDestination[];
+    majors: MobilityMajor[];
+    minors: MobilityMinor[];
     evaluation: MobilityUserEvaluation;
     liveStats: Record<string, DestinationLiveStats>;
     orientationBreakdown: OrientationBreakdown;
+    majorBreakdown: MajorBreakdownItem[];
+    minorBreakdown: MinorBreakdownItem[];
 }

@@ -2,9 +2,13 @@ import {NextRequest, NextResponse} from "next/server";
 import {requestAdminCheck} from "@lib/api/request_check";
 import {
     deleteMobilityDestination,
+    deleteMobilityMajor,
     getMobilityDestinations,
+    getMobilityMajors,
     resetDefaultDestinations,
+    resetDefaultMajors,
     upsertMobilityDestination,
+    upsertMobilityMajor,
 } from "@lib/mobility/mobilityService";
 
 export async function GET() {
@@ -14,8 +18,11 @@ export async function GET() {
             return NextResponse.json({error: "Accès réservé aux administrateurs"}, {status: 403});
         }
 
-        const destinations = await getMobilityDestinations();
-        return NextResponse.json({destinations});
+        const [destinations, majors] = await Promise.all([
+            getMobilityDestinations(),
+            getMobilityMajors(),
+        ]);
+        return NextResponse.json({destinations, majors});
     } catch (error) {
         console.error("Error in GET /api/admin/mobility:", error);
         return NextResponse.json({error: "Erreur serveur"}, {status: 500});
@@ -30,6 +37,35 @@ export async function PUT(req: NextRequest) {
         }
 
         const body = await req.json();
+
+        // Major operations
+        if (body.resource === "major") {
+            if (body.action === "reset") {
+                const majors = await resetDefaultMajors();
+                return NextResponse.json({majors});
+            }
+
+            if (!body.slug || !body.name) {
+                return NextResponse.json({error: "Champs requis manquants (slug, name)"}, {status: 400});
+            }
+
+            const track = body.track === "CLASSIQUE" ? "CLASSIQUE" : "APPRENTISSAGE";
+            const saved = await upsertMobilityMajor({
+                slug: String(body.slug).trim().toLowerCase(),
+                name: String(body.name).trim(),
+                shortName: String(body.shortName || body.name).trim(),
+                track,
+                startLevel: body.startLevel === "I2" ? "I2" : track === "CLASSIQUE" ? "I2" : "I1",
+                isEnglish: Boolean(body.isEnglish),
+                description: String(body.description || "").trim(),
+                isOpen: body.isOpen !== undefined ? Boolean(body.isOpen) : true,
+            });
+
+            const majors = await getMobilityMajors();
+            return NextResponse.json({major: saved, majors});
+        }
+
+        // Destination operations
         if (body.action === "reset") {
             const destinations = await resetDefaultDestinations();
             return NextResponse.json({destinations});
@@ -80,8 +116,15 @@ export async function DELETE(req: NextRequest) {
 
         const {searchParams} = new URL(req.url);
         const slug = searchParams.get("slug");
+        const resource = searchParams.get("resource");
         if (!slug) {
             return NextResponse.json({error: "Paramètre slug manquant"}, {status: 400});
+        }
+
+        if (resource === "major") {
+            await deleteMobilityMajor(slug);
+            const majors = await getMobilityMajors();
+            return NextResponse.json({majors});
         }
 
         await deleteMobilityDestination(slug);
