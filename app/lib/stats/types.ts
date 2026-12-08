@@ -53,6 +53,27 @@ export interface UserStats {
     overall: UserGroupStats | null;
 }
 
+export interface SubjectStatSummary {
+    id: string;
+    code: string;
+    name: string;
+    ects?: number;
+    coefficient?: number;
+    userAverage: number | null;
+    groupAverage: number | null;
+    median: number | null;
+    min: number | null;
+    max: number | null;
+    userRank: number | null;
+    userRankDelta: number;
+    numberOfStudents: number;
+    deltaFromAverage: number | null;
+}
+
+export interface UEWithModulesStats extends SubjectStatSummary {
+    modules: SubjectStatSummary[];
+}
+
 export interface UserGroupStats {
     groupName: string;
     semester: number;
@@ -63,6 +84,7 @@ export interface UserGroupStats {
     studentRank: NumberDeviations | null; // Rank of the student within the group
     studentRankings: Rank[] | []; // Top 10 students in the group
     groupRankings: Rank[] | []; // Top 10 groups in the same branch or group
+    ueStats?: UEWithModulesStats[]; // Per-UE and per-module stats for this level
 }
 
 export interface Rank {
