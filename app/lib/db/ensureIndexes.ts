@@ -63,6 +63,10 @@ export function ensureMongoIndexes(db: Db): Promise<void> {
                     { cursus: 1, filiere: 1, academicYear: 1 },
                     { background: true }
                 ),
+                db.collection("officialRankings").createIndex(
+                    { "entries.studentNumber": 1 },
+                    { background: true }
+                ),
 
                 // rankingReports
                 db.collection("rankingReports").createIndex(

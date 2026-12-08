@@ -360,13 +360,14 @@ export function isAcademicYearLocked(academicYear: string, referenceDate: Date =
 }
 
 /**
- * Determine whether a semester is locked (either manually or because its academic year has ended)
+ * Determine whether a semester is explicitly locked.
+ * Past academic years remain editable so new students (e.g. a P2 student adding their P1 year)
+ * can still enter/import their historical grades while official jury rankings remain admin-verified.
  */
 export function isSemesterLocked(
-    semester: { locked?: boolean; academicYear: string },
-    referenceDate: Date = new Date()
+    semester: { locked?: boolean; academicYear?: string }
 ): boolean {
-    return Boolean(semester.locked) || isAcademicYearLocked(semester.academicYear, referenceDate);
+    return Boolean(semester.locked);
 }
 
 /**

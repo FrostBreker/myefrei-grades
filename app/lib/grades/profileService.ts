@@ -12,7 +12,7 @@ import {
     Branch,
     ManualOfficialRanking
 } from "./types";
-import {getCurrentAcademicYear, isAcademicYearLocked} from "./utils";
+import {getCurrentAcademicYear} from "./utils";
 
 const PROFILE_COLLECTION = "academicProfiles";
 const YEAR_TEMPLATE_COLLECTION = "academicYearTemplates";
@@ -101,7 +101,7 @@ async function createUserSemestersFromTemplate(
             totalECTS: semesterData.totalECTS,
             average: null,
             ectsObtained: null,
-            locked: isAcademicYearLocked(academicYear),
+            locked: false,
             createdAt: new Date(),
             updatedAt: new Date()
         });

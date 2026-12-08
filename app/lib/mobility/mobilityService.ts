@@ -272,7 +272,7 @@ export async function detectUserAveragesBatch(
         .filter((id) => ObjectId.isValid(id))
         .map((id) => new ObjectId(id));
 
-    const [semesters, academicProfiles] = await Promise.all([
+    const [semesters, academicProfiles, users] = await Promise.all([
         db
             .collection("userSemesters")
             .find(
@@ -286,6 +286,13 @@ export async function detectUserAveragesBatch(
             .find(
                 {userId: {$in: objectIds}},
                 {projection: {userId: 1, paths: 1}}
+            )
+            .toArray(),
+        db
+            .collection("users")
+            .find(
+                {_id: {$in: objectIds}},
+                {projection: {_id: 1, studentNumber: 1}}
             )
             .toArray(),
     ]);
@@ -330,6 +337,56 @@ export async function detectUserAveragesBatch(
             entry.s2 = Math.round(avg * 100) / 100;
         } else if (sem.filiere === "P2" && sem.semester === 1 && entry.s3 === null) {
             entry.s3 = Math.round(avg * 100) / 100;
+        }
+    }
+
+    // Reconcile missing P1 averages from admin-published official jury rankings via studentNumber
+    const studentNumberToUserIds = new Map<string, string[]>();
+    for (const u of users) {
+        const uid = u._id.toString();
+        const entry = result.get(uid);
+        const sn = typeof u.studentNumber === "string" ? u.studentNumber.trim() : "";
+        if (!entry || !sn) continue;
+        if (entry.s1 === null && entry.s2 === null) {
+            const list = studentNumberToUserIds.get(sn) ?? [];
+            list.push(uid);
+            studentNumberToUserIds.set(sn, list);
+        }
+    }
+
+    if (studentNumberToUserIds.size > 0) {
+        const studentNumbers = Array.from(studentNumberToUserIds.keys());
+        const p1Cohorts = await db
+            .collection("officialRankings")
+            .find(
+                {
+                    filiere: "P1",
+                    "entries.studentNumber": {$in: studentNumbers},
+                },
+                {projection: {academicYear: 1, entries: 1}}
+            )
+            .sort({academicYear: -1})
+            .toArray();
+
+        for (const cohort of p1Cohorts) {
+            if (!Array.isArray(cohort.entries)) continue;
+            for (const row of cohort.entries) {
+                const sn = typeof row.studentNumber === "string" ? row.studentNumber.trim() : "";
+                const avg =
+                    typeof row.annualAverage === "number" && Number.isFinite(row.annualAverage)
+                        ? Math.round(row.annualAverage * 100) / 100
+                        : null;
+                if (!sn || avg === null) continue;
+                const uids = studentNumberToUserIds.get(sn);
+                if (!uids) continue;
+                for (const uid of uids) {
+                    const entry = result.get(uid);
+                    if (entry && entry.s1 === null && entry.s2 === null) {
+                        entry.s1 = avg;
+                        entry.s2 = avg;
+                    }
+                }
+            }
         }
     }
 
