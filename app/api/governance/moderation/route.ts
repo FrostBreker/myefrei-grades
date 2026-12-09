@@ -98,6 +98,7 @@ export async function GET(request: NextRequest) {
                                       lastName: 1,
                                       email: 1,
                                       studentNumber: 1,
+                                      nameInStats: 1,
                                       rankingStatus: 1,
                                       rankingModerationNote: 1,
                                       rankingModeratedAt: 1,
@@ -123,13 +124,14 @@ export async function GET(request: NextRequest) {
                 cohorts.set(key, list);
             }
 
-            const items: {
+            const allEvaluatedItems: {
                 semesterId: string;
                 userId: string;
                 firstName: string;
                 lastName: string;
                 email: string;
                 studentNumber: string;
+                nameInStats: boolean;
                 cursus: string;
                 filiere: string;
                 groupe: string;
@@ -140,6 +142,10 @@ export async function GET(request: NextRequest) {
                 rankingStatus: UserRankingStatus;
                 moderationNote: string;
                 completionRate: number;
+                anomalyScore: number;
+                filledActiveGrades: number;
+                totalActiveGrades: number;
+                minRequiredGrades: number;
                 flags: string[];
                 openReportsCount: number;
                 reportReasons: string[];
@@ -155,13 +161,14 @@ export async function GET(request: NextRequest) {
                     const reportKey = `${userIdStr}::${sem.academicYear}::${sem.semester}`;
                     const rep = reportsByKey.get(reportKey);
 
-                    items.push({
+                    allEvaluatedItems.push({
                         semesterId: sem._id.toString(),
                         userId: userIdStr,
                         firstName: user?.firstName || "",
                         lastName: user?.lastName || "",
                         email: user?.email || sem.userEmail,
                         studentNumber: user?.studentNumber || "",
+                        nameInStats: Boolean(user?.nameInStats),
                         cursus: sem.cursus,
                         filiere: sem.filiere,
                         groupe: sem.groupe,
@@ -171,7 +178,11 @@ export async function GET(request: NextRequest) {
                         reliabilityStatus: ev.status,
                         rankingStatus: (user?.rankingStatus as UserRankingStatus) || "normal",
                         moderationNote: user?.rankingModerationNote || "",
-                        completionRate: Math.round(ev.completionRate * 100),
+                        completionRate: Math.round(ev.completionRate),
+                        anomalyScore: ev.anomalyScore,
+                        filledActiveGrades: ev.filledActiveGrades,
+                        totalActiveGrades: ev.totalActiveGrades,
+                        minRequiredGrades: ev.minRequiredGrades,
                         flags: ev.reasons,
                         openReportsCount: rep?.count ?? 0,
                         reportReasons: rep?.reasons ?? [],
@@ -179,29 +190,52 @@ export async function GET(request: NextRequest) {
                 }
             }
 
-            // Sort flagged/reported first
-            items.sort((a, b) => {
+            const summary = {
+                total: allEvaluatedItems.length,
+                eligible: allEvaluatedItems.filter(
+                    (i) => i.reliabilityStatus === "eligible" || i.reliabilityStatus === "verified"
+                ).length,
+                incomplete: allEvaluatedItems.filter((i) => i.reliabilityStatus === "incomplete").length,
+                flagged: allEvaluatedItems.filter((i) => i.reliabilityStatus === "flagged").length,
+                reported: allEvaluatedItems.filter((i) => i.openReportsCount > 0).length,
+                excluded: allEvaluatedItems.filter((i) => i.rankingStatus === "excluded").length,
+                verified: allEvaluatedItems.filter((i) => i.rankingStatus === "verified").length,
+            };
+
+            // Privacy-First Mode:
+            // Non-admin delegates MUST NOT see PII/averages of healthy eligible/incomplete students.
+            // Only expose profiles that are reported, flagged, excluded, or verified.
+            const visibleItems = ctx.isAdmin
+                ? allEvaluatedItems
+                : allEvaluatedItems.filter(
+                      (item) =>
+                          item.openReportsCount > 0 ||
+                          item.reliabilityStatus === "flagged" ||
+                          item.rankingStatus === "excluded" ||
+                          item.rankingStatus === "verified"
+                  );
+
+            // Sort reported & flagged first
+            visibleItems.sort((a, b) => {
                 const scoreA =
                     (a.openReportsCount > 0 ? 100 : 0) +
-                    (a.reliabilityStatus === "suspicious" ? 50 : 0) +
-                    (a.reliabilityStatus === "incomplete" ? 20 : 0);
+                    (a.reliabilityStatus === "flagged" ? 60 : 0) +
+                    (a.rankingStatus === "excluded" ? 20 : 0);
                 const scoreB =
                     (b.openReportsCount > 0 ? 100 : 0) +
-                    (b.reliabilityStatus === "suspicious" ? 50 : 0) +
-                    (b.reliabilityStatus === "incomplete" ? 20 : 0);
+                    (b.reliabilityStatus === "flagged" ? 60 : 0) +
+                    (b.rankingStatus === "excluded" ? 20 : 0);
                 if (scoreB !== scoreA) return scoreB - scoreA;
+                if (b.anomalyScore !== a.anomalyScore) return b.anomalyScore - a.anomalyScore;
                 return b.average - a.average;
             });
 
-            const summary = {
-                total: items.length,
-                flagged: items.filter((i) => i.reliabilityStatus === "suspicious" || i.flags.length > 0).length,
-                reported: items.filter((i) => i.openReportsCount > 0).length,
-                excluded: items.filter((i) => i.rankingStatus === "excluded").length,
-                verified: items.filter((i) => i.rankingStatus === "verified").length,
-            };
-
-            return NextResponse.json({ success: true, items, summary });
+            return NextResponse.json({
+                success: true,
+                items: visibleItems,
+                summary,
+                privacyRestricted: !ctx.isAdmin,
+            });
         } catch (error) {
             console.error("Error in governance/moderation GET:", error);
             if (error instanceof Error) noticeError(error, { route: "governance/moderation/GET" });

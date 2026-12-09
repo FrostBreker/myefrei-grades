@@ -13,15 +13,17 @@ import { syncUserSemestersWithYearTemplate } from "@lib/grades/semesterService";
 import { upsertOfficialRankingCohort } from "@lib/grades/officialRankingService";
 import { updateSemesterGlobalStats } from "@api/grades/semesters/route";
 import {
+    DelegateApplicationPayload,
     GovernanceRequest,
     GovernanceRequestDB,
     GovernanceRequestStatus,
     GovernanceRequestType,
     OfficialRankingSubmissionPayload,
     PathRequestPayload,
+    PromoScope,
     TemplateChangePayload,
 } from "./types";
-import { GovernanceContext } from "./permissions";
+import { GovernanceContext, isPromoLeadFor } from "./permissions";
 import { assignDelegateRole } from "./roleService";
 import { logGovernanceAction } from "./auditService";
 
@@ -47,6 +49,7 @@ export function serializeGovernanceRequest(doc: GovernanceRequestDB): Governance
               }
             : undefined,
         pathRequestPayload: doc.pathRequestPayload,
+        delegateApplicationPayload: doc.delegateApplicationPayload,
         reviewedBy: doc.reviewedBy?.toString(),
         reviewedByEmail: doc.reviewedByEmail,
         reviewedAt: doc.reviewedAt?.toISOString(),
@@ -69,6 +72,7 @@ export async function createGovernanceRequest(params: {
     templateChangePayload?: TemplateChangePayload;
     officialRankingPayload?: OfficialRankingSubmissionPayload;
     pathRequestPayload?: PathRequestPayload;
+    delegateApplicationPayload?: DelegateApplicationPayload;
 }): Promise<GovernanceRequest> {
     const client = await clientPromise;
     const db = client.db();
@@ -85,6 +89,7 @@ export async function createGovernanceRequest(params: {
         templateChangePayload: params.templateChangePayload,
         officialRankingPayload: params.officialRankingPayload,
         pathRequestPayload: params.pathRequestPayload,
+        delegateApplicationPayload: params.delegateApplicationPayload,
         createdAt: now,
         updatedAt: now,
     };
@@ -109,6 +114,7 @@ export async function listGovernanceRequests(filters?: {
     status?: GovernanceRequestStatus | "all";
     type?: GovernanceRequestType | "all";
     requesterId?: string;
+    promoScopes?: PromoScope[];
     limit?: number;
 }): Promise<GovernanceRequest[]> {
     const client = await clientPromise;
@@ -118,6 +124,13 @@ export async function listGovernanceRequests(filters?: {
     if (filters?.status && filters.status !== "all") query.status = filters.status;
     if (filters?.type && filters.type !== "all") query.type = filters.type;
     if (filters?.requesterId) query.requesterId = new ObjectId(filters.requesterId);
+    if (filters?.promoScopes && filters.promoScopes.length > 0) {
+        query.$or = filters.promoScopes.map((p) => ({
+            "scope.academicYear": p.academicYear,
+            "scope.cursus": p.cursus,
+            "scope.filiere": p.filiere,
+        }));
+    }
 
     const docs = await db
         .collection<GovernanceRequestDB>(REQUESTS_COLLECTION)
@@ -134,6 +147,7 @@ export async function getPendingRequestsCounts(): Promise<{
     template_change: number;
     official_ranking_submission: number;
     path_request: number;
+    delegate_application: number;
 }> {
     const client = await clientPromise;
     const db = client.db();
@@ -151,10 +165,13 @@ export async function getPendingRequestsCounts(): Promise<{
         template_change: 0,
         official_ranking_submission: 0,
         path_request: 0,
+        delegate_application: 0,
     };
 
     for (const row of agg) {
-        counts[row._id] = row.count;
+        if (row._id in counts) {
+            counts[row._id] = row.count;
+        }
         counts.total += row.count;
     }
 
@@ -162,20 +179,15 @@ export async function getPendingRequestsCounts(): Promise<{
 }
 
 /**
- * Admin review of a governance request (approve or reject).
- * Approving executes the corresponding domain action automatically.
+ * Withdraw (delete) a user's own pending governance request.
  */
-export async function reviewGovernanceRequest(params: {
-    admin: GovernanceContext;
+export async function withdrawGovernanceRequest(params: {
+    actor: GovernanceContext;
     requestId: string;
-    decision: "approved" | "rejected";
-    reviewNote?: string;
-    syncUsersOnTemplateChange?: boolean;
-}): Promise<{ request: GovernanceRequest; detail?: string }> {
-    const { admin, requestId, decision, reviewNote, syncUsersOnTemplateChange } = params;
-
-    if (!admin.isAdmin) {
-        throw new Error("Seul un administrateur peut valider ou refuser une requête");
+}): Promise<void> {
+    const { actor, requestId } = params;
+    if (!ObjectId.isValid(requestId)) {
+        throw new Error("Identifiant de requête invalide");
     }
 
     const client = await clientPromise;
@@ -187,6 +199,68 @@ export async function reviewGovernanceRequest(params: {
 
     if (!reqDoc) {
         throw new Error("Requête introuvable");
+    }
+
+    if (reqDoc.requesterId.toString() !== actor.userId && !actor.isAdmin) {
+        throw new Error("Vous ne pouvez annuler que vos propres requêtes");
+    }
+
+    if (reqDoc.status !== "pending") {
+        throw new Error("Seules les requêtes en attente peuvent être annulées");
+    }
+
+    await db.collection<GovernanceRequestDB>(REQUESTS_COLLECTION).deleteOne({ _id: reqDoc._id });
+
+    await logGovernanceAction({
+        actorId: actor.userId,
+        actorEmail: actor.userEmail,
+        action: "request_withdrawn",
+        scope: reqDoc.scope,
+        targetId: requestId,
+        summary: `Requête (${reqDoc.type}) annulée par ${actor.userEmail}`,
+    });
+}
+
+/**
+ * Review of a governance request (approve or reject).
+ * - Admin can review any request.
+ * - Promo Leads can review `delegate_application` requests for their own promo.
+ * Approving executes the corresponding domain action automatically.
+ */
+export async function reviewGovernanceRequest(params: {
+    admin: GovernanceContext;
+    requestId: string;
+    decision: "approved" | "rejected";
+    reviewNote?: string;
+    syncUsersOnTemplateChange?: boolean;
+}): Promise<{ request: GovernanceRequest; detail?: string }> {
+    const { admin, requestId, decision, reviewNote, syncUsersOnTemplateChange } = params;
+
+    if (!ObjectId.isValid(requestId)) {
+        throw new Error("Identifiant de requête invalide");
+    }
+
+    const client = await clientPromise;
+    const db = client.db();
+
+    const reqDoc = await db
+        .collection<GovernanceRequestDB>(REQUESTS_COLLECTION)
+        .findOne({ _id: new ObjectId(requestId) });
+
+    if (!reqDoc) {
+        throw new Error("Requête introuvable");
+    }
+
+    const canReviewAsPromoLead =
+        reqDoc.type === "delegate_application" &&
+        isPromoLeadFor(admin, {
+            academicYear: reqDoc.scope.academicYear,
+            cursus: reqDoc.scope.cursus,
+            filiere: reqDoc.scope.filiere,
+        });
+
+    if (!admin.isAdmin && !canReviewAsPromoLead) {
+        throw new Error("Permissions insuffisantes pour valider ou refuser cette requête");
     }
 
     if (reqDoc.status !== "pending") {
@@ -298,6 +372,19 @@ export async function reviewGovernanceRequest(params: {
                 roleMsg = ` et ${reqDoc.requesterName} a été nommé Délégué titulaire (Chef de promo).`;
             }
             detail = `Parcours ${filiere} ${groupe} (${academicYear}) créé${roleMsg}`;
+        } else if (reqDoc.type === "delegate_application") {
+            const { cursus, filiere, groupe, academicYear } = reqDoc.scope;
+            if (!groupe) {
+                throw new Error("Le groupe est requis pour nommer le délégué");
+            }
+            const targetRole = reqDoc.delegateApplicationPayload?.role || "group_delegate";
+            await assignDelegateRole({
+                actor: admin,
+                targetUserId: reqDoc.requesterId.toString(),
+                role: targetRole,
+                scope: { academicYear, cursus, filiere, groupe },
+            });
+            detail = `${reqDoc.requesterName} a été nommé ${targetRole === "group_delegate" ? "Délégué titulaire" : "Délégué suppléant"} sur ${filiere} ${groupe}.`;
         }
     }
 

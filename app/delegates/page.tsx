@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { Metadata } from "next";
-import { getGovernanceContext } from "@lib/governance/permissions";
+import { getDelegateHubPromoScopes, getGovernanceContext } from "@lib/governance/permissions";
 import DelegatesHubPage from "@components/pages/DelegatesHubPage";
 
 export const metadata: Metadata = {
@@ -26,7 +26,7 @@ export default async function DelegatesPage() {
             isAdmin={ctx.isAdmin}
             isPromoLeadAny={ctx.isPromoLeadAny}
             roles={ctx.roles}
-            promoScopes={ctx.promoScopes}
+            promoScopes={getDelegateHubPromoScopes(ctx)}
             groupScopes={ctx.groupScopes}
         />
     );

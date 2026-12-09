@@ -3,14 +3,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+    Activity,
     Crown,
     FileEdit,
     Inbox,
     Loader2,
+    Megaphone,
     ShieldAlert,
     ShieldCheck,
+    Trash2,
     Trophy,
     Users,
 } from "lucide-react";
@@ -20,11 +24,14 @@ import {
     GroupScope,
     PromoScope,
 } from "@lib/governance/types";
+import DelegateOverviewTab from "@components/delegates/DelegateOverviewTab";
 import DelegateTemplatesTab from "@components/delegates/DelegateTemplatesTab";
 import DelegateTeamTab from "@components/delegates/DelegateTeamTab";
 import DelegateModerationTab from "@components/delegates/DelegateModerationTab";
 import DelegateOfficialRankingsTab from "@components/delegates/DelegateOfficialRankingsTab";
+import DelegateAnnouncementsTab from "@components/delegates/DelegateAnnouncementsTab";
 import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
+import { toast } from "@components/ui/ToastProvider";
 
 interface DelegatesHubPageProps {
     userId: string;
@@ -43,10 +50,12 @@ export default function DelegatesHubPage({
     isPromoLeadAny,
     roles,
     promoScopes,
+    groupScopes,
 }: DelegatesHubPageProps) {
-    const [activeTab, setActiveTab] = useState("templates");
+    const [activeTab, setActiveTab] = useState("overview");
     const [myRequests, setMyRequests] = useState<GovernanceRequest[]>([]);
     const [loadingRequests, setLoadingRequests] = useState(false);
+    const [withdrawingId, setWithdrawingId] = useState<string | null>(null);
 
     const loadMyRequests = useCallback(async () => {
         try {
@@ -73,6 +82,27 @@ export default function DelegatesHubPage({
         };
     }, [loadMyRequests]);
 
+    const handleWithdrawRequest = async (requestId: string) => {
+        setWithdrawingId(requestId);
+        try {
+            const res = await fetch(
+                `/api/governance/requests?requestId=${encodeURIComponent(requestId)}`,
+                { method: "DELETE" }
+            );
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                toast.error(data.error || "Impossible d'annuler cette requête");
+                return;
+            }
+            toast.success("Requête annulée");
+            await loadMyRequests();
+        } catch {
+            toast.error("Erreur réseau");
+        } finally {
+            setWithdrawingId(null);
+        }
+    };
+
     const pendingCount = myRequests.filter((r) => r.status === "pending").length;
 
     return (
@@ -86,7 +116,7 @@ export default function DelegatesHubPage({
                             <h1 className="text-3xl font-bold">Espace Délégué</h1>
                         </div>
                         <p className="text-muted-foreground mt-1">
-                            Bienvenue {userName} — gérez facilement les maquettes, votre équipe et la fiabilité de votre promo.
+                            Bienvenue {userName} — pilotez la santé de votre promo, vos maquettes, votre équipe et la fiabilité des classements.
                         </p>
                     </div>
 
@@ -120,9 +150,13 @@ export default function DelegatesHubPage({
                 {/* Main Navigation Tabs */}
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
                     <TabsList className="flex flex-wrap h-auto gap-1 w-full justify-start">
+                        <TabsTrigger value="overview" className="cursor-pointer gap-1.5">
+                            <Activity className="h-4 w-4" />
+                            Vue d&apos;ensemble
+                        </TabsTrigger>
                         <TabsTrigger value="templates" className="cursor-pointer gap-1.5">
                             <FileEdit className="h-4 w-4" />
-                            Maquettes & Templates
+                            Maquettes
                         </TabsTrigger>
                         <TabsTrigger value="team" className="cursor-pointer gap-1.5">
                             <Users className="h-4 w-4" />
@@ -131,7 +165,7 @@ export default function DelegatesHubPage({
                         {isPromoLeadAny && (
                             <TabsTrigger value="moderation" className="cursor-pointer gap-1.5">
                                 <ShieldAlert className="h-4 w-4" />
-                                Modération promo
+                                Modération
                             </TabsTrigger>
                         )}
                         {isPromoLeadAny && promoScopes.length > 0 && (
@@ -140,6 +174,10 @@ export default function DelegatesHubPage({
                                 Classements officiels
                             </TabsTrigger>
                         )}
+                        <TabsTrigger value="announcements" className="cursor-pointer gap-1.5">
+                            <Megaphone className="h-4 w-4" />
+                            Annonces Flash
+                        </TabsTrigger>
                         <TabsTrigger value="requests" className="cursor-pointer gap-1.5">
                             <Inbox className="h-4 w-4" />
                             Mes requêtes
@@ -150,6 +188,16 @@ export default function DelegatesHubPage({
                             )}
                         </TabsTrigger>
                     </TabsList>
+
+                    <TabsContent value="overview">
+                        <DelegateOverviewTab
+                            promoScopes={promoScopes}
+                            groupScopes={groupScopes}
+                            isAdmin={isAdmin}
+                            isPromoLeadAny={isPromoLeadAny}
+                            onNavigateTab={setActiveTab}
+                        />
+                    </TabsContent>
 
                     <TabsContent value="templates">
                         <DelegateTemplatesTab
@@ -186,13 +234,22 @@ export default function DelegatesHubPage({
                         </TabsContent>
                     )}
 
+                    <TabsContent value="announcements">
+                        <DelegateAnnouncementsTab
+                            promoScopes={promoScopes}
+                            groupScopes={groupScopes}
+                            isAdmin={isAdmin}
+                            isPromoLeadAny={isPromoLeadAny}
+                        />
+                    </TabsContent>
+
                     <TabsContent value="requests">
                         <Card>
                             <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                 <div>
                                     <CardTitle className="text-base">Suivi de mes requêtes</CardTitle>
                                     <CardDescription>
-                                        Modifications de semestres verrouillés, soumissions de classements officiels et demandes de parcours.
+                                        Modifications de semestres verrouillés, soumissions de classements officiels, candidatures et demandes de parcours.
                                     </CardDescription>
                                 </div>
                                 <RequestNewPathDialog
@@ -215,7 +272,7 @@ export default function DelegatesHubPage({
                                 ) : (
                                     <div className="space-y-3">
                                         {myRequests.map((req) => (
-                                            <div key={req._id} className="rounded-lg border p-3.5 space-y-1.5">
+                                            <div key={req._id} className="rounded-lg border p-3.5 space-y-2">
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                     <div className="flex flex-wrap items-center gap-2">
                                                         <Badge variant="outline">
@@ -223,6 +280,8 @@ export default function DelegatesHubPage({
                                                                 ? "Modif template"
                                                                 : req.type === "official_ranking_submission"
                                                                 ? "Classement officiel"
+                                                                : req.type === "delegate_application"
+                                                                ? "Candidature délégué"
                                                                 : "Nouveau parcours"}
                                                         </Badge>
                                                         <span className="text-sm font-medium">
@@ -230,28 +289,59 @@ export default function DelegatesHubPage({
                                                             {req.scope.groupe ? ` · ${req.scope.groupe}` : ""} ({req.scope.academicYear})
                                                         </span>
                                                     </div>
-                                                    <Badge
-                                                        variant={
-                                                            req.status === "approved"
-                                                                ? "default"
-                                                                : req.status === "rejected"
-                                                                ? "destructive"
-                                                                : "secondary"
-                                                        }
-                                                    >
-                                                        {req.status === "pending"
-                                                            ? "En attente"
-                                                            : req.status === "approved"
-                                                            ? "Approuvée"
-                                                            : "Refusée"}
-                                                    </Badge>
+                                                    <div className="flex items-center gap-2">
+                                                        <Badge
+                                                            variant={
+                                                                req.status === "approved"
+                                                                    ? "default"
+                                                                    : req.status === "rejected"
+                                                                    ? "destructive"
+                                                                    : "secondary"
+                                                            }
+                                                        >
+                                                            {req.status === "pending"
+                                                                ? "En attente"
+                                                                : req.status === "approved"
+                                                                ? "Approuvée"
+                                                                : "Refusée"}
+                                                        </Badge>
+                                                        {req.status === "pending" && (
+                                                            <Button
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                className="h-7 px-2 text-xs text-destructive hover:text-destructive cursor-pointer"
+                                                                disabled={withdrawingId === req._id}
+                                                                onClick={() => handleWithdrawRequest(req._id)}
+                                                            >
+                                                                {withdrawingId === req._id ? (
+                                                                    <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                                                                ) : (
+                                                                    <Trash2 className="h-3.5 w-3.5 mr-1" />
+                                                                )}
+                                                                Annuler
+                                                            </Button>
+                                                        )}
+                                                    </div>
                                                 </div>
                                                 {req.reason && (
                                                     <p className="text-xs text-muted-foreground">{req.reason}</p>
                                                 )}
+                                                {req.templateChangePayload?.diffSummary &&
+                                                    req.templateChangePayload.diffSummary.length > 0 && (
+                                                        <div className="rounded bg-muted/40 p-2.5 text-xs space-y-1">
+                                                            <p className="font-medium text-muted-foreground">
+                                                                Modifications proposées (S{req.templateChangePayload.semester}) :
+                                                            </p>
+                                                            <ul className="list-disc pl-4 space-y-0.5 text-muted-foreground">
+                                                                {req.templateChangePayload.diffSummary.map((line, i) => (
+                                                                    <li key={i}>{line}</li>
+                                                                ))}
+                                                            </ul>
+                                                        </div>
+                                                    )}
                                                 {req.reviewNote && (
                                                     <p className="text-xs bg-muted/50 rounded p-2">
-                                                        <strong>Réponse admin :</strong> {req.reviewNote}
+                                                        <strong>Réponse :</strong> {req.reviewNote}
                                                     </p>
                                                 )}
                                                 <p className="text-[11px] text-muted-foreground">

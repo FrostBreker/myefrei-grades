@@ -13,17 +13,27 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
+import {
     AlertTriangle,
     Ban,
     CheckCircle2,
     Flag,
     Loader2,
+    Lock,
     RotateCcw,
     Search,
 } from "lucide-react";
 import { PromoScope } from "@lib/governance/types";
 import { UserRankingStatus } from "@lib/user/types";
 import { getDisplaySemesterShortLabel } from "@lib/grades/utils";
+import { invalidateGovernanceAccessCache } from "@lib/hooks/useGovernanceAccess";
 import { toast } from "@components/ui/ToastProvider";
 
 interface ModerationItem {
@@ -33,6 +43,7 @@ interface ModerationItem {
     lastName: string;
     email: string;
     studentNumber: string;
+    nameInStats?: boolean;
     cursus: string;
     filiere: string;
     groupe: string;
@@ -43,10 +54,23 @@ interface ModerationItem {
     rankingStatus: UserRankingStatus;
     moderationNote: string;
     completionRate: number;
+    anomalyScore: number;
+    filledActiveGrades: number;
+    totalActiveGrades: number;
+    minRequiredGrades: number;
     flags: string[];
     openReportsCount: number;
     reportReasons: string[];
 }
+
+const QUICK_EXCLUDE_REASONS = [
+    "Notes non sorties sur MyEFREI",
+    "Moyenne incohérente / impossible",
+    "Fausses notes / troll",
+    "Notes d'un autre groupe ou semestre",
+];
+
+type ModerationFilter = "attention" | "reported" | "flagged" | "verified" | "excluded" | "all";
 
 export default function DelegateModerationTab({
     promoScopes,
@@ -61,11 +85,24 @@ export default function DelegateModerationTab({
             : ""
     );
     const [items, setItems] = useState<ModerationItem[]>([]);
-    const [summary, setSummary] = useState({ total: 0, flagged: 0, reported: 0, excluded: 0, verified: 0 });
+    const [summary, setSummary] = useState({
+        total: 0,
+        eligible: 0,
+        incomplete: 0,
+        flagged: 0,
+        reported: 0,
+        excluded: 0,
+        verified: 0,
+    });
+    const [privacyRestricted, setPrivacyRestricted] = useState(!isAdmin);
     const [loading, setLoading] = useState(true);
-    const [filter, setFilter] = useState<"attention" | "all" | "excluded" | "verified">("attention");
+    const [filter, setFilter] = useState<ModerationFilter>("attention");
     const [search, setSearch] = useState("");
     const [busyUserId, setBusyUserId] = useState<string | null>(null);
+
+    // Exclude Dialog state (replaces window.prompt)
+    const [excludeTarget, setExcludeTarget] = useState<ModerationItem | null>(null);
+    const [excludeNote, setExcludeNote] = useState("");
 
     const activePromo = useMemo(() => {
         return promoScopes.find(
@@ -74,6 +111,7 @@ export default function DelegateModerationTab({
     }, [promoScopes, selectedPromoKey]);
 
     const loadModeration = useCallback(async () => {
+        setLoading(true);
         try {
             const params = new URLSearchParams();
             if (activePromo) {
@@ -90,6 +128,7 @@ export default function DelegateModerationTab({
             if (data.success) {
                 setItems(data.items || []);
                 if (data.summary) setSummary(data.summary);
+                setPrivacyRestricted(Boolean(data.privacyRestricted));
             }
         } catch {
             toast.error("Erreur lors du chargement de la modération");
@@ -109,14 +148,13 @@ export default function DelegateModerationTab({
         };
     }, [loadModeration]);
 
-    const handleModerate = async (item: ModerationItem, status: UserRankingStatus) => {
+    const submitModeration = async (
+        item: ModerationItem,
+        status: UserRankingStatus,
+        note: string
+    ) => {
         setBusyUserId(item.userId);
         try {
-            const note =
-                status === "excluded"
-                    ? prompt("Motif d'exclusion (optionnel) :", item.moderationNote || "Notes incohérentes / signalées") ?? ""
-                    : item.moderationNote;
-
             const res = await fetch("/api/governance/moderation", {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
@@ -143,6 +181,7 @@ export default function DelegateModerationTab({
                     ? "Profil exclu du classement"
                     : "Statut réinitialisé"
             );
+            invalidateGovernanceAccessCache();
             await loadModeration();
         } catch {
             toast.error("Erreur réseau");
@@ -151,16 +190,29 @@ export default function DelegateModerationTab({
         }
     };
 
+    const openExcludeDialog = (item: ModerationItem) => {
+        setExcludeTarget(item);
+        setExcludeNote(item.moderationNote || "");
+    };
+
+    const confirmExclude = async () => {
+        if (!excludeTarget) return;
+        const target = excludeTarget;
+        const note = excludeNote.trim() || "Notes incohérentes / signalées";
+        setExcludeTarget(null);
+        await submitModeration(target, "excluded", note);
+    };
+
     const filteredItems = useMemo(() => {
         return items.filter((item) => {
             if (filter === "attention") {
-                if (
-                    item.openReportsCount === 0 &&
-                    item.reliabilityStatus !== "suspicious" &&
-                    item.flags.length === 0
-                ) {
+                if (item.openReportsCount === 0 && item.reliabilityStatus !== "flagged") {
                     return false;
                 }
+            } else if (filter === "reported" && item.openReportsCount === 0) {
+                return false;
+            } else if (filter === "flagged" && item.reliabilityStatus !== "flagged") {
+                return false;
             } else if (filter === "excluded" && item.rankingStatus !== "excluded") {
                 return false;
             } else if (filter === "verified" && item.rankingStatus !== "verified") {
@@ -169,7 +221,8 @@ export default function DelegateModerationTab({
 
             if (search.trim()) {
                 const q = search.trim().toLowerCase();
-                const hay = `${item.firstName} ${item.lastName} ${item.email} ${item.studentNumber} ${item.groupe}`.toLowerCase();
+                const hay =
+                    `${item.firstName} ${item.lastName} ${item.email} ${item.studentNumber} ${item.groupe}`.toLowerCase();
                 if (!hay.includes(q)) return false;
             }
             return true;
@@ -178,27 +231,52 @@ export default function DelegateModerationTab({
 
     return (
         <div className="space-y-4">
+            {/* Privacy-First notice for non-admin delegates */}
+            {privacyRestricted && (
+                <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 px-3.5 py-2.5 text-xs text-muted-foreground flex items-start gap-2">
+                    <Lock className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" />
+                    <p>
+                        <strong className="text-foreground">Mode Confidentialité actif :</strong> seuls les profils
+                        signalés par des étudiants, détectés comme anomalies anti-triche ou déjà modérés sont affichés ici.
+                        Les notes et identités des étudiants sains ({summary.eligible} éligibles, {summary.incomplete}{" "}
+                        incomplets) restent privées.
+                    </p>
+                </div>
+            )}
+
             {/* KPI summary */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <Card>
+                <Card
+                    className="cursor-pointer hover:border-destructive/50 transition-colors"
+                    onClick={() => setFilter("reported")}
+                >
                     <CardContent className="p-3.5">
-                        <p className="text-xs text-muted-foreground">Signalements ouverts</p>
+                        <p className="text-xs text-muted-foreground">Signalés par étudiants</p>
                         <p className="text-2xl font-bold text-destructive">{summary.reported}</p>
                     </CardContent>
                 </Card>
-                <Card>
+                <Card
+                    className="cursor-pointer hover:border-amber-500/50 transition-colors"
+                    onClick={() => setFilter("flagged")}
+                >
                     <CardContent className="p-3.5">
-                        <p className="text-xs text-muted-foreground">Anomalies détectées</p>
+                        <p className="text-xs text-muted-foreground">Anomalies anti-triche</p>
                         <p className="text-2xl font-bold text-amber-600">{summary.flagged}</p>
                     </CardContent>
                 </Card>
-                <Card>
+                <Card
+                    className="cursor-pointer hover:border-emerald-500/50 transition-colors"
+                    onClick={() => setFilter("verified")}
+                >
                     <CardContent className="p-3.5">
                         <p className="text-xs text-muted-foreground">Vérifiés</p>
                         <p className="text-2xl font-bold text-emerald-600">{summary.verified}</p>
                     </CardContent>
                 </Card>
-                <Card>
+                <Card
+                    className="cursor-pointer hover:border-primary/50 transition-colors"
+                    onClick={() => setFilter("excluded")}
+                >
                     <CardContent className="p-3.5">
                         <p className="text-xs text-muted-foreground">Exclus</p>
                         <p className="text-2xl font-bold">{summary.excluded}</p>
@@ -226,15 +304,17 @@ export default function DelegateModerationTab({
                     </Select>
                 )}
 
-                <Select value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
-                    <SelectTrigger className="w-48">
+                <Select value={filter} onValueChange={(v) => setFilter(v as ModerationFilter)}>
+                    <SelectTrigger className="w-56">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        <SelectItem value="attention">À vérifier / Signalés</SelectItem>
-                        <SelectItem value="all">Tous ({items.length})</SelectItem>
-                        <SelectItem value="excluded">Exclus</SelectItem>
-                        <SelectItem value="verified">Vérifiés</SelectItem>
+                        <SelectItem value="attention">À vérifier (Signalés & Anomalies)</SelectItem>
+                        <SelectItem value="reported">Signalés ({summary.reported})</SelectItem>
+                        <SelectItem value="flagged">Anomalies anti-triche ({summary.flagged})</SelectItem>
+                        <SelectItem value="verified">Vérifiés ({summary.verified})</SelectItem>
+                        <SelectItem value="excluded">Exclus ({summary.excluded})</SelectItem>
+                        {isAdmin && <SelectItem value="all">Tous ({items.length})</SelectItem>}
                     </SelectContent>
                 </Select>
 
@@ -264,7 +344,7 @@ export default function DelegateModerationTab({
                     {filteredItems.map((item) => (
                         <Card key={item.semesterId} className="border">
                             <CardContent className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                     <div className="flex flex-wrap items-center gap-2">
                                         <span className="font-semibold text-sm">
                                             {item.firstName || item.lastName
@@ -272,11 +352,24 @@ export default function DelegateModerationTab({
                                                 : item.email}
                                         </span>
                                         <Badge variant="outline" className="text-xs">
-                                            {item.groupe} · {getDisplaySemesterShortLabel(item.filiere, item.semester)}
+                                            {item.groupe} ·{" "}
+                                            {getDisplaySemesterShortLabel(item.filiere, item.semester)}
                                         </Badge>
                                         <Badge variant="secondary" className="text-xs font-mono">
-                                            {item.average.toFixed(2)}/20 ({item.completionRate}% rempli)
+                                            {item.average.toFixed(2)}/20
                                         </Badge>
+                                        <Badge variant="outline" className="text-xs font-mono">
+                                            {item.filledActiveGrades}/{item.totalActiveGrades} notes actives (min{" "}
+                                            {item.minRequiredGrades}) · {item.completionRate}%
+                                        </Badge>
+                                        {item.anomalyScore > 0 && (
+                                            <Badge
+                                                variant={item.anomalyScore >= 50 ? "destructive" : "secondary"}
+                                                className="text-xs font-mono"
+                                            >
+                                                Score anomalie : {item.anomalyScore}/100
+                                            </Badge>
+                                        )}
                                         {item.openReportsCount > 0 && (
                                             <Badge variant="destructive" className="text-xs gap-1">
                                                 <Flag className="h-3 w-3" />
@@ -287,7 +380,9 @@ export default function DelegateModerationTab({
                                             <Badge className="bg-emerald-600 text-white text-xs">Vérifié</Badge>
                                         )}
                                         {item.rankingStatus === "excluded" && (
-                                            <Badge variant="destructive" className="text-xs">Exclu</Badge>
+                                            <Badge variant="destructive" className="text-xs">
+                                                Exclu
+                                            </Badge>
                                         )}
                                     </div>
                                     <p className="text-xs text-muted-foreground">
@@ -305,6 +400,11 @@ export default function DelegateModerationTab({
                                             Motifs signalés : {item.reportReasons.join(" / ")}
                                         </p>
                                     )}
+                                    {item.moderationNote && (
+                                        <p className="text-xs text-muted-foreground italic">
+                                            Note de modération : {item.moderationNote}
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div className="flex flex-wrap gap-2 shrink-0">
@@ -312,7 +412,7 @@ export default function DelegateModerationTab({
                                         size="sm"
                                         variant={item.rankingStatus === "verified" ? "default" : "outline"}
                                         disabled={busyUserId === item.userId}
-                                        onClick={() => handleModerate(item, "verified")}
+                                        onClick={() => submitModeration(item, "verified", item.moderationNote)}
                                         className="cursor-pointer"
                                     >
                                         <CheckCircle2 className="h-3.5 w-3.5 mr-1 text-emerald-500" />
@@ -322,7 +422,7 @@ export default function DelegateModerationTab({
                                         size="sm"
                                         variant={item.rankingStatus === "excluded" ? "destructive" : "outline"}
                                         disabled={busyUserId === item.userId}
-                                        onClick={() => handleModerate(item, "excluded")}
+                                        onClick={() => openExcludeDialog(item)}
                                         className="cursor-pointer"
                                     >
                                         <Ban className="h-3.5 w-3.5 mr-1" />
@@ -333,7 +433,7 @@ export default function DelegateModerationTab({
                                             size="sm"
                                             variant="ghost"
                                             disabled={busyUserId === item.userId}
-                                            onClick={() => handleModerate(item, "normal")}
+                                            onClick={() => submitModeration(item, "normal", "")}
                                             className="cursor-pointer"
                                             title="Rétablir le statut normal"
                                         >
@@ -346,6 +446,64 @@ export default function DelegateModerationTab({
                     ))}
                 </div>
             )}
+
+            {/* Exclude Reason Dialog */}
+            <Dialog open={Boolean(excludeTarget)} onOpenChange={(open) => !open && setExcludeTarget(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Exclure du classement</DialogTitle>
+                        <DialogDescription>
+                            {excludeTarget
+                                ? `Précisez le motif d'exclusion pour ${
+                                      excludeTarget.firstName || excludeTarget.lastName
+                                          ? `${excludeTarget.firstName} ${excludeTarget.lastName}`.trim()
+                                          : excludeTarget.email
+                                  } (${excludeTarget.average.toFixed(2)}/20).`
+                                : ""}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-3 py-2">
+                        <div className="flex flex-wrap gap-1.5">
+                            {QUICK_EXCLUDE_REASONS.map((preset) => (
+                                <Button
+                                    key={preset}
+                                    type="button"
+                                    size="sm"
+                                    variant={excludeNote === preset ? "default" : "outline"}
+                                    className="h-7 text-xs cursor-pointer"
+                                    onClick={() => setExcludeNote(preset)}
+                                >
+                                    {preset}
+                                </Button>
+                            ))}
+                        </div>
+                        <Input
+                            value={excludeNote}
+                            onChange={(e) => setExcludeNote(e.target.value)}
+                            placeholder="Motif personnalisé (optionnel)..."
+                            maxLength={300}
+                        />
+                    </div>
+
+                    <DialogFooter>
+                        <Button
+                            variant="outline"
+                            onClick={() => setExcludeTarget(null)}
+                            className="cursor-pointer"
+                        >
+                            Annuler
+                        </Button>
+                        <Button
+                            variant="destructive"
+                            onClick={confirmExclude}
+                            className="cursor-pointer"
+                        >
+                            Confirmer l&apos;exclusion
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }
