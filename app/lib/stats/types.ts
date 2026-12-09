@@ -186,5 +186,5 @@ export interface UserGroupGraphData {
 
 export interface PlottingData {
     label: string;
-    data: number[];
+    data: (number | null)[];
 }

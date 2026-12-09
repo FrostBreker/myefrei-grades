@@ -77,15 +77,11 @@ export default async function StatisticsPage({semesterId, user}: StatisticsPageP
         redirect("/grades");
     }
 
-    // Determine which semester to show stats for based on query param, or default to most recent semester
+    // Determine which semester to show stats for based on query param, or default to most recent active semester
     let currentSemester: UserSemestersFormated;
     if (semesterId) {
         const foundSemester = semesters.find(sem => sem._id.toString() === semesterId);
-        if (foundSemester) {
-            currentSemester = foundSemester;
-        } else {
-            redirect("/grades");
-        }
+        currentSemester = foundSemester ?? getLatestActiveSemester(semesters) ?? semesters[0];
     } else {
         currentSemester = getLatestActiveSemester(semesters) ?? semesters[0];
     }
@@ -173,12 +169,11 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
             ? stats.overall.userAverage.current
             : stats.userAverageDirect) ?? null;
     const {branch, group, spe, overall} = stats;
+    const hasBranch = Boolean(branch && branch.numberOfStudents > 0);
     const formatRankCell = (rank?: number, total?: number) => {
         if (!rank || rank <= 0) return "Non classé";
         return `#${rank}/${total ?? "-"}`;
     };
-    const branchRankVal = branch?.studentRank?.current || group?.studentRank?.current;
-    const branchTotalVal = branch?.numberOfStudents ?? group?.numberOfStudents;
 
     return (
         <Fragment>
@@ -205,22 +200,24 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
                                 </div>
                             </div>
                         </div>
-                        {/*User Ranks in different groups*/}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 md:gap-4 text-center">
-                            <div className="p-2 md:p-3 bg-background/50 rounded-lg">
-                                <div className="text-xs text-muted-foreground">Groupe</div>
-                                <div className="font-bold text-green-500 text-sm md:text-base">
-                                    {formatRankCell(branchRankVal, branchTotalVal)}
+                        {/*User Ranks in different EFREI levels*/}
+                        <div className={`grid ${hasBranch ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"} gap-3 md:gap-4 text-center`}>
+                            {hasBranch && (
+                                <div className="p-2 md:p-3 bg-background/50 rounded-lg">
+                                    <div className="text-xs text-muted-foreground">Classe</div>
+                                    <div className="font-bold text-green-500 text-sm md:text-base">
+                                        {formatRankCell(branch?.studentRank?.current, branch?.numberOfStudents)}
+                                    </div>
                                 </div>
-                            </div>
+                            )}
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
-                                <div className="text-xs text-muted-foreground">Spécialité</div>
+                                <div className="text-xs text-muted-foreground">Cohorte</div>
                                 <div className="font-bold text-blue-500 text-sm md:text-base">
                                     {formatRankCell(group?.studentRank?.current, group?.numberOfStudents)}
                                 </div>
                             </div>
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
-                                <div className="text-xs text-muted-foreground">Filière</div>
+                                <div className="text-xs text-muted-foreground">Promo</div>
                                 <div className="font-bold text-purple-500 text-sm md:text-base">
                                     {formatRankCell(spe?.studentRank?.current, spe?.numberOfStudents)}
                                 </div>
@@ -237,23 +234,23 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
             </Card>
 
             {/* Tabs for each level */}
-            <Tabs defaultValue={branch?.numberOfStudents ? "branch" : "spe"} className="space-y-4">
-                <TabsList className={`grid w-full ${branch?.numberOfStudents ? "min-h-24 grid-cols-2" : "min-h-10 grid-cols-3"} sm:min-h-10 ${branch?.numberOfStudents ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-                    {branch?.numberOfStudents && (
+            <Tabs defaultValue={hasBranch ? "branch" : "spe"} className="space-y-4">
+                <TabsList className={`grid w-full ${hasBranch ? "min-h-24 grid-cols-2 sm:grid-cols-4" : "min-h-10 grid-cols-3 sm:grid-cols-3"} sm:min-h-10`}>
+                    {hasBranch && (
                         <TabsTrigger value="branch" className="text-xs md:text-sm cursor-pointer">
-                            <span className="hidden sm:inline">Groupe</span>
-                            <span className="sm:hidden">Grp</span>
-                            <Badge variant="secondary" className="ml-1 md:ml-2 text-xs">{branch?.numberOfStudents ?? group?.numberOfStudents}</Badge>
+                            <span className="hidden sm:inline">Classe</span>
+                            <span className="sm:hidden">Cls</span>
+                            <Badge variant="secondary" className="ml-1 md:ml-2 text-xs">{branch?.numberOfStudents}</Badge>
                         </TabsTrigger>
                     )}
                     <TabsTrigger value="spe" className="text-xs md:text-sm cursor-pointer">
-                        <span className="hidden sm:inline">Spécialité</span>
-                        <span className="sm:hidden">Spé</span>
+                        <span className="hidden sm:inline">Cohorte</span>
+                        <span className="sm:hidden">Coh</span>
                         <Badge variant="secondary" className="ml-1 md:ml-2 text-xs">{group?.numberOfStudents}</Badge>
                     </TabsTrigger>
                     <TabsTrigger value="filiere" className="text-xs md:text-sm cursor-pointer">
-                        <span className="hidden sm:inline">Filière</span>
-                        <span className="sm:hidden">Fil</span>
+                        <span className="hidden sm:inline">Promo</span>
+                        <span className="sm:hidden">Pro</span>
                         <Badge variant="secondary" className="ml-1 md:ml-2 text-xs">{spe?.numberOfStudents}</Badge>
                     </TabsTrigger>
                     <TabsTrigger value="cursus" className="text-xs md:text-sm cursor-pointer">
@@ -263,10 +260,10 @@ async function StatsContent({userId, academicYear, semester, semesterId, ues}: {
                     </TabsTrigger>
                 </TabsList>
 
-                {branch?.numberOfStudents && (
+                {hasBranch && (
                     <TabsContent value="branch">
                         <StatsTab
-                            stats={branch ?? group}
+                            stats={branch}
                             level="branch"
                             ues={ues}
                             semesterId={semesterId}
@@ -343,15 +340,15 @@ function SkeletonStatsContent() {
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 md:gap-4 text-center">
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
-                                <div className="text-xs text-muted-foreground">Groupe</div>
+                                <div className="text-xs text-muted-foreground">Classe</div>
                                 <div className="h-6 w-16 bg-muted rounded mt-1 mx-auto"/>
                             </div>
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
-                                <div className="text-xs text-muted-foreground">Spécialité</div>
+                                <div className="text-xs text-muted-foreground">Cohorte</div>
                                 <div className="h-6 w-16 bg-muted rounded mt-1 mx-auto"/>
                             </div>
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">
-                                <div className="text-xs text-muted-foreground">Filière</div>
+                                <div className="text-xs text-muted-foreground">Promo</div>
                                 <div className="h-6 w-16 bg-muted rounded mt-1 mx-auto"/>
                             </div>
                             <div className="p-2 md:p-3 bg-background/50 rounded-lg">

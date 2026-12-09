@@ -14,7 +14,23 @@ interface UserStatsHeaderProps {
 }
 function UserStatsHeader({stats, level, userAverageDirect}: UserStatsHeaderProps) {
     if (!stats || !stats.studentRank || !stats.userAverage || !stats.groupAverage) {
-        return <SkeletonUserStatsHeader level={level} />;
+        return (
+            <Card>
+                <CardHeader className="pb-2">
+                    <CardTitle className="text-lg flex items-center gap-2">
+                        <Badge className={levelColors[level]}>{levelLabels[level]}</Badge>
+                        <span className="text-muted-foreground text-sm font-normal">
+                            Données indisponibles
+                        </span>
+                    </CardTitle>
+                </CardHeader>
+                <CardContent>
+                    <p className="text-sm text-muted-foreground">
+                        Aucune statistique n&apos;est disponible pour ce niveau pour le moment.
+                    </p>
+                </CardContent>
+            </Card>
+        );
     }
     const isRanked = stats.studentRank.current > 0;
     const displayUserAvg =
@@ -54,7 +70,9 @@ function UserStatsHeader({stats, level, userAverageDirect}: UserStatsHeaderProps
 
                     {/* Group average */}
                     <div className="text-center p-2 md:p-3 bg-muted/50 rounded-lg">
-                        <div className="text-xs text-muted-foreground mb-1">Moy. groupe</div>
+                        <div className="text-xs text-muted-foreground mb-1">
+                            Moy. {(levelLabels[level] || "groupe").toLowerCase()}
+                        </div>
                         <div className="text-lg md:text-xl font-bold">
                             {stats.groupAverage?.current.toFixed(2) ?? "-"}
                             <TrendIndicator value={stats.groupAverage.raw} />

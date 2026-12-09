@@ -6,6 +6,16 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
     Accordion,
     AccordionContent,
     AccordionItem,
@@ -38,11 +48,13 @@ import {
 } from "lucide-react";
 import { UserSemester, UE, SubGradeEntry } from "@lib/grades/types";
 import {
+    calculateECTSObtained,
     calculateModuleAverage,
     calculateUEAverage,
     calculateSemesterAverage,
     calculateSubGradesAverage,
     getDisplaySemesterLabel,
+    getGradeTypeLabel,
     normalizeUEsWithSubGrades,
     resolveGradeEntryValue
 } from "@lib/grades/utils";
@@ -65,21 +77,6 @@ interface SemesterGradesEditorProps {
     initialOpenImport?: boolean;
 }
 
-const getGradeTypeLabel = (type: string): string => {
-    const labels: Record<string, string> = {
-        TP: "Travaux Pratiques",
-        TD: "Travaux Dirigés",
-        PRJ: "Projet",
-        DE: "Devoir Écrit",
-        CC: "Contrôle Continu",
-        CO: "Contrôle Oral",
-        CE: "Contrôle Écrit",
-        TOEIC: "TOEIC",
-        AUTRE: "Autre"
-    };
-    return labels[type] || type;
-};
-
 export default function SemesterGradesEditor({
     semester,
     onBack,
@@ -94,6 +91,9 @@ export default function SemesterGradesEditor({
     );
     const [exportDialogOpen, setExportDialogOpen] = useState<boolean>(false);
     const [simulatedUes, setSimulatedUes] = useState<UE[]>(() => normalizeUEsWithSubGrades(semester.ues));
+    const [autoFilledGradeIds, setAutoFilledGradeIds] = useState<Set<string>>(() => new Set());
+    const [rawGradeInputs, setRawGradeInputs] = useState<Record<string, string>>({});
+    const [showUnsavedDialog, setShowUnsavedDialog] = useState<boolean>(false);
     const [cohortDistribution, setCohortDistribution] = useState<CohortDistributionPayload | null>(null);
     const [cohortLoaded, setCohortLoaded] = useState(false);
     const [loadingCohort, setLoadingCohort] = useState(false);
@@ -149,7 +149,32 @@ export default function SemesterGradesEditor({
     const displayedUes = isSimulating ? simulatedUes : ues;
     const isReadOnly = !isSimulating && Boolean(semester.locked);
 
+    // Base UEs for What-If target calculator: keep manual simulation edits, but leave auto-filled originally-empty slots empty
+    const whatIfBaseUes = useMemo(() => {
+        if (!isSimulating || autoFilledGradeIds.size === 0) return simulatedUes;
+        const draft: UE[] = structuredClone(simulatedUes);
+        for (const ue of draft) {
+            for (const mod of ue.modules) {
+                for (const g of mod.grades) {
+                    if (!autoFilledGradeIds.has(g.id)) continue;
+                    if (g.subGrades && g.subGrades.length > 0) {
+                        for (const sg of g.subGrades) {
+                            if (autoFilledGradeIds.has(`${g.id}::${sg.id}`)) {
+                                sg.grade = null;
+                            }
+                        }
+                    } else {
+                        g.grade = null;
+                    }
+                }
+            }
+        }
+        return normalizeUEsWithSubGrades(draft);
+    }, [isSimulating, simulatedUes, autoFilledGradeIds]);
+
     const handleToggleSimulation = () => {
+        setRawGradeInputs({});
+        setAutoFilledGradeIds(new Set());
         if (!isSimulating) {
             setSimulatedUes(structuredClone(ues));
             setIsSimulating(true);
@@ -159,18 +184,45 @@ export default function SemesterGradesEditor({
     };
 
     const handleResetSimulation = () => {
+        setRawGradeInputs({});
+        setAutoFilledGradeIds(new Set());
         setSimulatedUes(structuredClone(ues));
     };
 
     const handleApplySimulationToReal = () => {
         if (semester.locked) return;
+        setRawGradeInputs({});
+        setAutoFilledGradeIds(new Set());
         setUes(structuredClone(simulatedUes));
         setHasChanges(true);
         setIsSimulating(false);
     };
 
     const handleFillMissingInSimulation = (gradeOn20: number) => {
-        setSimulatedUes((prev) => fillMissingGrades(prev, gradeOn20));
+        setRawGradeInputs({});
+        // Collect all currently-missing grade IDs from whatIfBaseUes so subsequent target changes can re-fill them
+        const nextAutoFilled = new Set<string>(autoFilledGradeIds);
+        for (const ue of whatIfBaseUes) {
+            if (ue.ects <= 0 && ue.coefficient <= 0) continue;
+            for (const mod of ue.modules) {
+                if (mod.coefficient <= 0) continue;
+                for (const g of mod.grades) {
+                    if (g.maxGrade <= 0 || g.coefficient <= 0) continue;
+                    if (resolveGradeEntryValue(g) === null) {
+                        nextAutoFilled.add(g.id);
+                        if (g.subGrades && g.subGrades.length > 0) {
+                            for (const sg of g.subGrades) {
+                                if (sg.grade === null && sg.maxGrade > 0 && sg.coefficient > 0) {
+                                    nextAutoFilled.add(`${g.id}::${sg.id}`);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        setAutoFilledGradeIds(nextAutoFilled);
+        setSimulatedUes(fillMissingGrades(whatIfBaseUes, gradeOn20));
     };
 
     const toggleExpanded = (gradeId: string) => {
@@ -196,15 +248,45 @@ export default function SemesterGradesEditor({
 
     const handleGradeChange = (ueIndex: number, moduleIndex: number, gradeIndex: number, value: string) => {
         if (isReadOnly) return;
+        // Accept digits with optional decimal separator (. or ,) so typing "14.05" or "14,05" never drops ".0"
+        if (value !== "" && !/^\d*([.,]\d*)?$/.test(value)) {
+            return;
+        }
         const currentGrade = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
-        const numValue = value === "" ? null : parseFloat(value);
+        const normalizedStr = value.replace(",", ".");
+        const isTrailingSep = normalizedStr === "." || normalizedStr.endsWith(".");
+        const numValue =
+            normalizedStr === "" || normalizedStr === "."
+                ? null
+                : parseFloat(normalizedStr);
 
         if (numValue !== null && (Number.isNaN(numValue) || numValue < 0 || numValue > currentGrade.maxGrade)) {
             return;
         }
 
-        updateUesState((draft) => {
-            draft[ueIndex].modules[moduleIndex].grades[gradeIndex].grade = numValue;
+        setRawGradeInputs((prev) => ({ ...prev, [currentGrade.id]: value }));
+
+        if (isSimulating && autoFilledGradeIds.has(currentGrade.id)) {
+            setAutoFilledGradeIds((prev) => {
+                const next = new Set(prev);
+                next.delete(currentGrade.id);
+                return next;
+            });
+        }
+
+        if (!isTrailingSep || normalizedStr === "") {
+            updateUesState((draft) => {
+                draft[ueIndex].modules[moduleIndex].grades[gradeIndex].grade = numValue;
+            });
+        }
+    };
+
+    const handleGradeBlur = (inputKey: string) => {
+        setRawGradeInputs((prev) => {
+            if (!(inputKey in prev)) return prev;
+            const next = { ...prev };
+            delete next[inputKey];
+            return next;
         });
     };
 
@@ -305,14 +387,35 @@ export default function SemesterGradesEditor({
         }
 
         if (field === "grade") {
-            const num = rawValue === "" ? null : parseFloat(rawValue);
+            if (rawValue !== "" && !/^\d*([.,]\d*)?$/.test(rawValue)) {
+                return;
+            }
+            const parentGrade = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
+            const subInputKey = `sub:${parentGrade.id}:${targetSub.id}`;
+            const normalizedStr = rawValue.replace(",", ".");
+            const isTrailingSep = normalizedStr === "." || normalizedStr.endsWith(".");
+            const num =
+                normalizedStr === "" || normalizedStr === "."
+                    ? null
+                    : parseFloat(normalizedStr);
             if (num !== null && (Number.isNaN(num) || num < 0 || num > targetSub.maxGrade)) {
                 return;
             }
-            updateUesState((draft) => {
-                const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
-                if (sg) sg.grade = num;
-            });
+            setRawGradeInputs((prev) => ({ ...prev, [subInputKey]: rawValue }));
+            if (isSimulating && autoFilledGradeIds.has(`${parentGrade.id}::${targetSub.id}`)) {
+                setAutoFilledGradeIds((prev) => {
+                    const next = new Set(prev);
+                    next.delete(`${parentGrade.id}::${targetSub.id}`);
+                    next.delete(parentGrade.id);
+                    return next;
+                });
+            }
+            if (!isTrailingSep || normalizedStr === "") {
+                updateUesState((draft) => {
+                    const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+                    if (sg) sg.grade = num;
+                });
+            }
             return;
         }
 
@@ -375,6 +478,31 @@ export default function SemesterGradesEditor({
         await saveUesToServer(ues);
     }, [saveUesToServer, ues]);
 
+    // Warn before closing/reloading tab with unsaved changes
+    useEffect(() => {
+        if (!hasChanges || isSimulating || semester.locked) return;
+        const onBeforeUnload = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = "";
+        };
+        window.addEventListener("beforeunload", onBeforeUnload);
+        return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    }, [hasChanges, isSimulating, semester.locked]);
+
+    const handleRequestBack = () => {
+        if (hasChanges && !isSimulating && !semester.locked) {
+            setShowUnsavedDialog(true);
+            return;
+        }
+        onBack();
+    };
+
+    const handleSaveAndBack = async () => {
+        setShowUnsavedDialog(false);
+        await saveUesToServer(ues);
+        onBack();
+    };
+
     // Keyboard shortcut: Cmd/Ctrl + S to save grades quickly
     useEffect(() => {
         const onKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -407,6 +535,7 @@ export default function SemesterGradesEditor({
 
     const handleApplyImportedGrades = async (updatedUes: UE[], saveImmediately: boolean) => {
         if (semester.locked) return;
+        setRawGradeInputs({});
         setUes(updatedUes);
         setSimulatedUes(structuredClone(updatedUes));
         if (saveImmediately) {
@@ -422,24 +551,8 @@ export default function SemesterGradesEditor({
         [displayedUes]
     );
     const totalECTS = displayedUes.reduce((sum, ue) => sum + Math.max(0, ue.ects), 0);
-    const realEctsObtained = useMemo(
-        () =>
-            ues.reduce((sum, ue) => {
-                if (ue.ects <= 0) return sum;
-                const avg = calculateUEAverage(ue);
-                return sum + (avg !== null && avg >= 10 ? ue.ects : 0);
-            }, 0),
-        [ues]
-    );
-    const ectsObtained = useMemo(
-        () =>
-            displayedUes.reduce((sum, ue) => {
-                if (ue.ects <= 0) return sum;
-                const avg = calculateUEAverage(ue);
-                return sum + (avg !== null && avg >= 10 ? ue.ects : 0);
-            }, 0),
-        [displayedUes]
-    );
+    const realEctsObtained = useMemo(() => calculateECTSObtained(ues), [ues]);
+    const ectsObtained = useMemo(() => calculateECTSObtained(displayedUes), [displayedUes]);
 
     const avgDelta =
         isSimulating && semesterAverage !== null && realAverage !== null
@@ -515,13 +628,17 @@ export default function SemesterGradesEditor({
                             />
                             <div className="flex items-center gap-1">
                                 <Input
-                                    type="number"
-                                    min="0"
-                                    max={sg.maxGrade}
-                                    step="0.01"
-                                    value={sg.grade ?? ""}
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={
+                                        rawGradeInputs[`sub:${displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex].id}:${sg.id}`] ??
+                                        (sg.grade !== null ? String(sg.grade) : "")
+                                    }
                                     onChange={(e) =>
                                         handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "grade", e.target.value)
+                                    }
+                                    onBlur={() =>
+                                        handleGradeBlur(`sub:${displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex].id}:${sg.id}`)
                                     }
                                     disabled={isReadOnly}
                                     placeholder="-"
@@ -588,11 +705,44 @@ export default function SemesterGradesEditor({
     };
 
     return (
-        <div className="space-y-4 md:space-y-6">
+        <div className="space-y-4 md:space-y-6 pb-24 md:pb-8">
+            {/* Unsaved changes confirmation dialog */}
+            <AlertDialog open={showUnsavedDialog} onOpenChange={setShowUnsavedDialog}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Modifications non enregistrées</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Tu as modifié des notes sans les enregistrer. Veux-tu enregistrer tes changements avant de quitter ?
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="gap-2">
+                        <AlertDialogCancel className="cursor-pointer">Rester</AlertDialogCancel>
+                        <Button
+                            type="button"
+                            variant="destructive"
+                            onClick={() => {
+                                setShowUnsavedDialog(false);
+                                onBack();
+                            }}
+                            className="cursor-pointer"
+                        >
+                            Quitter sans enregistrer
+                        </Button>
+                        <AlertDialogAction
+                            onClick={() => void handleSaveAndBack()}
+                            disabled={saving}
+                            className="cursor-pointer"
+                        >
+                            Enregistrer et quitter
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-2 md:gap-4">
-                    <Button variant="ghost" size="sm" onClick={onBack} className="px-2 md:px-4 cursor-pointer">
+                    <Button variant="ghost" size="sm" onClick={handleRequestBack} className="px-2 md:px-4 cursor-pointer">
                         <ArrowLeft className="h-4 w-4 mr-1 md:mr-2" />
                         <span className="hidden sm:inline">Retour</span>
                     </Button>
@@ -677,6 +827,7 @@ export default function SemesterGradesEditor({
                 onOpenChange={setExportDialogOpen}
                 semester={semester}
                 uesOverride={displayedUes}
+                isSimulation={isSimulating}
             />
 
             {/* Summary Card */}
@@ -761,6 +912,7 @@ export default function SemesterGradesEditor({
                 <WhatIfPanel
                     realUes={ues}
                     simulatedUes={simulatedUes}
+                    baseUes={whatIfBaseUes}
                     realAverage={realAverage}
                     simulatedAverage={semesterAverage}
                     diffCount={simulatedDiffCount}
@@ -970,15 +1122,17 @@ export default function SemesterGradesEditor({
                                                                                         ) : (
                                                                                             <>
                                                                                                 <Input
-                                                                                                    type="number"
-                                                                                                    min="0"
-                                                                                                    max={grade.maxGrade}
-                                                                                                    step="0.01"
+                                                                                                    type="text"
+                                                                                                    inputMode="decimal"
                                                                                                     data-grade-input="true"
-                                                                                                    value={grade.grade ?? ""}
+                                                                                                    value={
+                                                                                                        rawGradeInputs[grade.id] ??
+                                                                                                        (grade.grade !== null ? String(grade.grade) : "")
+                                                                                                    }
                                                                                                     onChange={(e) =>
                                                                                                         handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
                                                                                                     }
+                                                                                                    onBlur={() => handleGradeBlur(grade.id)}
                                                                                                     onKeyDown={handleGradeInputKeyDown}
                                                                                                     disabled={isReadOnly}
                                                                                                     className={`w-16 text-center h-8 ${
@@ -1106,15 +1260,17 @@ export default function SemesterGradesEditor({
                                                                                                 ) : (
                                                                                                     <div className="inline-flex items-center justify-center gap-1.5">
                                                                                                         <Input
-                                                                                                            type="number"
-                                                                                                            min="0"
-                                                                                                            max={grade.maxGrade}
-                                                                                                            step="0.01"
+                                                                                                            type="text"
+                                                                                                            inputMode="decimal"
                                                                                                             data-grade-input="true"
-                                                                                                            value={grade.grade ?? ""}
+                                                                                                            value={
+                                                                                                                rawGradeInputs[grade.id] ??
+                                                                                                                (grade.grade !== null ? String(grade.grade) : "")
+                                                                                                            }
                                                                                                             onChange={(e) =>
                                                                                                                 handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
                                                                                                             }
+                                                                                                            onBlur={() => handleGradeBlur(grade.id)}
                                                                                                             onKeyDown={handleGradeInputKeyDown}
                                                                                                             disabled={isReadOnly}
                                                                                                             className={`w-20 text-center ${

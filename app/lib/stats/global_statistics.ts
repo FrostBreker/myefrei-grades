@@ -270,8 +270,6 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
     }
 
     const hasBranch = userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined;
-    const branchGroupName = hasBranch ? userSemester.branch : userSemester.groupe;
-    const branchType = hasBranch ? 'branch' : 'groupe';
 
     const validFiliereSemesters = (filiereSemesters ?? []).filter(
         (s) => s.average !== null && s.average !== undefined
@@ -283,15 +281,17 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         : [...validFiliereSemesters, userSemester];
 
     const [branchStats, groupStats, speStats, cursusStats, moderationMap] = await Promise.all([
-        CalculateUserGroupStats({
-            groupName: branchGroupName,
-            type: branchType,
-            previousRankings: speGlobalStats.previousRanking,
-            currentRankings: speGlobalStats.lastRanking,
-            userId: userId,
-            hasBranch: true,
-            includeLeaderboards,
-        }),
+        hasBranch
+            ? CalculateUserGroupStats({
+                  groupName: userSemester.branch!,
+                  type: 'branch',
+                  previousRankings: speGlobalStats.previousRanking,
+                  currentRankings: speGlobalStats.lastRanking,
+                  userId: userId,
+                  hasBranch: true,
+                  includeLeaderboards,
+              })
+            : Promise.resolve(null),
         CalculateUserGroupStats({
             groupName: userSemester.groupe ?? null,
             type: 'groupe',
@@ -322,14 +322,14 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         getUserModerationMap(cohortForEval.map((s) => s.userId)),
     ]);
 
-    if (branchStats) {
+    if (branchStats && hasBranch) {
         branchStats.ueStats = computeUEAndModuleStats({
             ues: userSemester.ues,
             currentRankings: speGlobalStats.lastRanking,
             previousRankings: speGlobalStats.previousRanking,
             userId,
-            groupName: branchGroupName ?? null,
-            type: branchType,
+            groupName: userSemester.branch ?? null,
+            type: 'branch',
             hasBranch: true,
         });
     }
@@ -367,7 +367,7 @@ export async function GetGlobalStatistics(fetchOpts: FetchStatisticsUserOPTS): P
         if (!userEval.isEligibleForRanking && userSemester.average !== null && userSemester.average !== undefined) {
             const speRanks = speGlobalStats.lastRanking.studentRankings;
             const branchAverages = hasBranch
-                ? speRanks.filter((r) => r.group === branchGroupName).map((r) => r.average)
+                ? speRanks.filter((r) => r.group === userSemester.branch).map((r) => r.average)
                 : [];
             const groupAverages = speRanks
                 .filter((r) => r.spe === userSemester.groupe)
@@ -428,20 +428,24 @@ export async function GetGlobalStatisticsEvolution(fetchOpts: FetchStatisticsUse
     const xAxisTime: Date[] = globalStatsFiliere ? globalStatsFiliere.map(stats => stats.date) : [];
     const userAverage: PlottingData = constructUserAverageEvolutionData(globalStatsFiliere, userId.toString());
 
-    const branchGraphData: UserGroupGraphData | null = CalculateUserGroupGraphStats({
-        groupName: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined ? userSemester.branch : userSemester.groupe,
-        type: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined ? 'branch' : 'groupe',
-        rankings: globalStatsFiliere ?? [],
-        userId: userId,
-        hasBranch: true
-    });
+    const hasBranch = userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined;
+
+    const branchGraphData: UserGroupGraphData | null = hasBranch
+        ? CalculateUserGroupGraphStats({
+              groupName: userSemester.branch!,
+              type: 'branch',
+              rankings: globalStatsFiliere ?? [],
+              userId: userId,
+              hasBranch: true
+          })
+        : null;
 
     const groupGraphData: UserGroupGraphData | null = CalculateUserGroupGraphStats({
         groupName: userSemester.groupe ?? null,
         type: 'groupe',
         rankings: globalStatsFiliere ?? [],
         userId: userId,
-        hasBranch: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined
+        hasBranch
     });
 
     const speGraphData: UserGroupGraphData | null = CalculateUserGroupGraphStats({
@@ -449,7 +453,7 @@ export async function GetGlobalStatisticsEvolution(fetchOpts: FetchStatisticsUse
         type: 'filiere',
         rankings: globalStatsFiliere ?? [],
         userId: userId,
-        hasBranch: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined
+        hasBranch
     });
 
     const cursusGraphData: UserGroupGraphData | null = CalculateUserGroupGraphStats({
@@ -457,7 +461,7 @@ export async function GetGlobalStatisticsEvolution(fetchOpts: FetchStatisticsUse
         type: 'cursus',
         rankings: globalStatsCursus ?? [],
         userId: userId,
-        hasBranch: userSemester.branch !== "" && userSemester.branch !== null && userSemester.branch !== undefined
+        hasBranch
     });
 
     return {
@@ -481,9 +485,9 @@ function constructUserAverageEvolutionData(globalStats: RankingDB[] | null, user
         }
     }
 
-    const data = globalStats.map((stats): number => {
+    const data = globalStats.map((stats): number | null => {
         const userRank = stats.studentRankings.find(ranking => ranking.userId.toString() === userId.toString());
-        return userRank ? userRank.average : 0;
+        return userRank ? userRank.average : null;
     });
 
     const label = globalStats.length > 0 ? globalStats[0].date.toISOString() : '';

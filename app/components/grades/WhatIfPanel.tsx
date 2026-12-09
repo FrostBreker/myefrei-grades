@@ -32,6 +32,7 @@ import {
 interface WhatIfPanelProps {
     realUes: UE[];
     simulatedUes: UE[];
+    baseUes?: UE[];
     realAverage: number | null;
     simulatedAverage: number | null;
     diffCount: number;
@@ -78,6 +79,7 @@ function getDifficultyBadge(grade: number): { label: string; className: string }
 export default function WhatIfPanel({
     realUes,
     simulatedUes,
+    baseUes,
     realAverage,
     simulatedAverage,
     diffCount,
@@ -97,15 +99,17 @@ export default function WhatIfPanel({
         return Math.max(0, Math.min(20, val));
     }, [targetInput]);
 
-    // Base target calculation on the current simulated UEs so users can combine manual edits + target optimizer
+    // Use baseUes (preserving originally missing slots even after pre-filling) so the target calculator stays usable
+    const effectiveBaseUes = baseUes ?? simulatedUes;
+
     const targetResult = useMemo(
-        () => computeRequiredGradeForTarget(simulatedUes, parsedTarget),
-        [simulatedUes, parsedTarget]
+        () => computeRequiredGradeForTarget(effectiveBaseUes, parsedTarget),
+        [effectiveBaseUes, parsedTarget]
     );
 
     const ueRecoveries = useMemo(
-        () => computeUERecoveryTargets(simulatedUes, 10),
-        [simulatedUes]
+        () => computeUERecoveryTargets(effectiveBaseUes, 10),
+        [effectiveBaseUes]
     );
 
     const activeDistribution = useMemo(() => {
@@ -130,8 +134,8 @@ export default function WhatIfPanel({
         realRank && simulatedRank ? realRank.rank - simulatedRank.rank : null;
 
     const rankPresets = useMemo(
-        () => computeRankTargetPresets(simulatedUes, activeDistribution),
-        [simulatedUes, activeDistribution]
+        () => computeRankTargetPresets(effectiveBaseUes, activeDistribution),
+        [effectiveBaseUes, activeDistribution]
     );
 
     // Reference range from real UEs when user hasn't modified anything yet, or simulated UEs
@@ -468,7 +472,7 @@ export default function WhatIfPanel({
                                 <Loader2 className="h-4 w-4 animate-spin" />
                                 Chargement de la distribution de la promo…
                             </div>
-                        ) : !activeDistribution || activeDistribution.otherAverages.length < 2 ? (
+                        ) : !activeDistribution || activeDistribution.otherAverages.length < 3 ? (
                             <div className="rounded-lg border border-dashed bg-background/60 p-6 text-center text-sm text-muted-foreground">
                                 <Trophy className="h-8 w-8 mx-auto mb-2 opacity-50" />
                                 <p className="font-medium text-foreground">

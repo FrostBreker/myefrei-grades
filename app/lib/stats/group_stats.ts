@@ -195,35 +195,26 @@ export function CalculateUserGroupGraphStats(fetchOpts: UserGroupGraphStatsOPTS)
 
     // Initialize variables for group rankings, which will be filtered based on the group name and type (branch, group, spe, or cursus). These will be used to calculate the group average and max average for the user's group.
     const currentStudentRankings: UserRankDB[][] = [];
-    let currentGroupRankings: { groupName: string, average: number[] }[] | null = null;
+    let currentGroupRankings: { groupName: string, average: (number | null)[] }[] | null = null;
     if (type === 'branch' && groupName) {
-        // Students in branch
+        // Students in branch (keep 1:1 alignment with rankings snapshots)
         rankings.forEach(r => {
-            let stdRankings
-            stdRankings = filterStudentRankingsByGroup(r.studentRankings, groupName, "group", hasBranch);
-            if (stdRankings) {
-                stdRankings = calculateStudentRankings(stdRankings);
-                currentStudentRankings.push(stdRankings);
-            }
+            const filtered = filterStudentRankingsByGroup(r.studentRankings, groupName, "group", hasBranch);
+            currentStudentRankings.push(filtered ? calculateStudentRankings(filtered) : []);
         });
 
         currentGroupRankings = extractAverageByGroupName(rankings, groupName, "groupName", hasBranch);
     } else if (type === 'groupe' && groupName) {
-        // Students in spe
+        // Students in cohorte (keep 1:1 alignment with rankings snapshots)
         rankings.forEach(r => {
-            let stdRankings
-            stdRankings = filterStudentRankingsByGroup(r.studentRankings, groupName, "spe", hasBranch);
-            if (stdRankings) {
-                stdRankings = calculateStudentRankings(stdRankings);
-                currentStudentRankings.push(stdRankings);
-            }
+            const filtered = filterStudentRankingsByGroup(r.studentRankings, groupName, "spe", hasBranch);
+            currentStudentRankings.push(filtered ? calculateStudentRankings(filtered) : []);
         });
         currentGroupRankings = extractAverageByGroupName(rankings, groupName, "spe", hasBranch);
     } else if (type === 'filiere' || type === 'cursus') {
         // Students in filiere or cursus
         rankings.forEach(r => {
-            const stdRankings = r.studentRankings
-            currentStudentRankings.push(stdRankings);
+            currentStudentRankings.push(r.studentRankings ?? []);
         });
         currentGroupRankings = extractAverageByGroupName(rankings, "", "groupName", hasBranch);
     }
@@ -237,12 +228,12 @@ export function CalculateUserGroupGraphStats(fetchOpts: UserGroupGraphStatsOPTS)
         data: [],
     }
     if (currentStudentRankings) {
-        max.data = currentStudentRankings.map((rankings) => {
-            return rankings.length > 0 ? Math.max(...rankings.map(ranking => ranking.average)) : 0;
+        max.data = currentStudentRankings.map((snapshotRankings) => {
+            return snapshotRankings.length > 0 ? Math.max(...snapshotRankings.map(ranking => ranking.average)) : null;
         });
-        userRanking.data = currentStudentRankings.map((rankings) => {
-            const userRanking = rankings.find(r => r.userId.toString() === userId.toString());
-            return userRanking ? userRanking.rank : 0;
+        userRanking.data = currentStudentRankings.map((snapshotRankings) => {
+            const found = snapshotRankings.find(r => r.userId.toString() === userId.toString());
+            return found ? found.rank : null;
         });
     }
 
@@ -431,23 +422,25 @@ function extractUniqueGroupName(studentRankings: UserRankDB[]): string {
     }
 }
 
-// extract AverageByGroupName will extract the average for each group name and return an array of objects with group name and average
-function extractAverageByGroupName(rankings: RankingDB[], groupName: string, type: "groupName" | "spe", hasBranch: boolean): { groupName: string, average: number[] }[] {
-    const groupAverages: { groupName: string, average: number[] }[] = [];
-    rankings.forEach(ranking => {
+// extractAverageByGroupName extracts the average for each group name aligned by snapshot index (filling null for missing snapshots)
+function extractAverageByGroupName(rankings: RankingDB[], groupName: string, type: "groupName" | "spe", hasBranch: boolean): { groupName: string, average: (number | null)[] }[] {
+    const totalSnapshots = rankings.length;
+    const groupMap = new Map<string, (number | null)[]>();
+
+    rankings.forEach((ranking, idx) => {
         const groups: GroupRankDB[] | null = groupName !== "" ? filterGroupRankingsByGroup(ranking.groupRankings, groupName, type, hasBranch) : ranking.groupRankings;
         groups?.forEach((group) => {
-            const existingGroup = groupAverages.find(g => g.groupName === group.groupName);
-            if (existingGroup) {
-                existingGroup.average.push(group.average);
-            } else {
-                groupAverages.push({
-                    groupName: group.groupName,
-                    average: [group.average],
-                });
+            let arr = groupMap.get(group.groupName);
+            if (!arr) {
+                arr = new Array<number | null>(totalSnapshots).fill(null);
+                groupMap.set(group.groupName, arr);
             }
-        })
+            arr[idx] = group.average;
+        });
     });
 
-    return groupAverages;
+    return Array.from(groupMap.entries()).map(([name, average]) => ({
+        groupName: name,
+        average,
+    }));
 }
