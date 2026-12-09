@@ -1,5 +1,6 @@
 import {NextResponse} from "next/server";
-import {requestAuthCheck} from "@lib/api/request_check";
+import clientPromise from "@lib/mongodb";
+import {requireAuth} from "@lib/api/request_check";
 import {instrumentApiRoute, noticeError} from "@lib/newrelic";
 import {UserSemesterDB} from "@lib/grades/types";
 import {GetUserSemesterBySemesterId} from "@lib/userSemesters/users";
@@ -9,13 +10,9 @@ import {UserStats} from "@lib/stats/types";
 export async function GET(request: Request) {
     return instrumentApiRoute('grades/stats/GET', async () => {
         try {
-            const session = await requestAuthCheck();
-            if (!session || !session?.user) {
-                return NextResponse.json(
-                    {error: "Non autorisé"},
-                    {status: 401}
-                );
-            }
+            const {session, errorResponse} = await requireAuth();
+            if (errorResponse) return errorResponse;
+
             const {searchParams} = new URL(request.url);
             const semesterId = searchParams.get('semesterId');
 
@@ -23,6 +20,16 @@ export async function GET(request: Request) {
                 return NextResponse.json(
                     {error: "semesterId requis"},
                     {status: 400}
+                );
+            }
+
+            const client = await clientPromise;
+            const db = client.db();
+            const user = await db.collection('users').findOne({email: session.user.email});
+            if (!user) {
+                return NextResponse.json(
+                    {error: "Utilisateur non trouvé"},
+                    {status: 404}
                 );
             }
 
@@ -34,7 +41,7 @@ export async function GET(request: Request) {
                 );
             }
 
-            if (semester.userEmail && session.user.email && semester.userEmail !== session.user.email) {
+            if (!semester.userId || semester.userId.toString() !== user._id.toString()) {
                 return NextResponse.json(
                     {error: "Accès refusé"},
                     {status: 403}

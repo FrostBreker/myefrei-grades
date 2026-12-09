@@ -25,7 +25,17 @@ export const authOptions: AuthOptions = {
         async signIn() {
             return true;
         },
-        async redirect({ baseUrl }) {
+        async redirect({ url, baseUrl }) {
+            if (url.startsWith("/") && !url.startsWith("//")) {
+                return `${baseUrl}${url}`;
+            }
+            try {
+                if (new URL(url).origin === baseUrl) {
+                    return url;
+                }
+            } catch {
+                // Invalid URL, fall back to baseUrl
+            }
             return baseUrl;
         },
         async session({ session }) {

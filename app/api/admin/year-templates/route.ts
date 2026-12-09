@@ -6,7 +6,7 @@ import {
     deleteYearTemplate
 } from "@lib/grades/yearTemplateService";
 import {Branch, Cursus, Filiere, Groupe, SemesterData} from "@lib/grades/types";
-import {requestAdminCheck, requestAuthCheck} from "@lib/api/request_check";
+import {requireAdmin, requireAuth} from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
 /**
@@ -15,8 +15,8 @@ import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 export async function GET() {
     return instrumentApiRoute('admin/year-templates/GET', async () => {
         try {
-            const isAuthorized = await requestAuthCheck();
-            if (!isAuthorized) return;
+            const {errorResponse} = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             const templates = await getAllYearTemplates();
 
@@ -41,8 +41,8 @@ export async function GET() {
 export async function POST(request: Request) {
     return instrumentApiRoute('admin/year-templates/POST', async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const {errorResponse} = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const {cursus, filiere, groupe, branches, academicYear, semesters} = await request.json();
 
@@ -103,8 +103,8 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
     return instrumentApiRoute('admin/year-templates/PUT', async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const {errorResponse} = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const {templateId, templateData} = await request.json();
 
@@ -145,8 +145,8 @@ export async function PUT(request: Request) {
 export async function DELETE(request: Request) {
     return instrumentApiRoute('admin/year-templates/DELETE', async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const {errorResponse} = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const {searchParams} = new URL(request.url);
             const templateId = searchParams.get('templateId');

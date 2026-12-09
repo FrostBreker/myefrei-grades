@@ -328,12 +328,16 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
                 }
             }
 
+            const existingS1 = template?.semesters.find((s) => s.semester === 1);
             const totalECTS_S1 = uesS1.reduce((sum, ue) => sum + ue.ects, 0);
             semesters.push({
                 semester: 1,
                 name: getDisplaySemesterLabel(filiere, 1),
                 ues: uesS1,
-                totalECTS: totalECTS_S1
+                totalECTS: totalECTS_S1,
+                ...(existingS1?.locked !== undefined ? {locked: existingS1.locked} : {}),
+                ...(existingS1?.lockedAt !== undefined ? {lockedAt: existingS1.lockedAt} : {}),
+                ...(existingS1?.lockedBy !== undefined ? {lockedBy: existingS1.lockedBy} : {}),
             });
         }
 
@@ -365,12 +369,16 @@ export default function EditYearTemplatePage({templateId}: EditYearTemplatePageP
                 }
             }
 
+            const existingS2 = template?.semesters.find((s) => s.semester === 2);
             const totalECTS_S2 = uesS2.reduce((sum, ue) => sum + ue.ects, 0);
             semesters.push({
                 semester: 2,
                 name: getDisplaySemesterLabel(filiere, 2),
                 ues: uesS2,
-                totalECTS: totalECTS_S2
+                totalECTS: totalECTS_S2,
+                ...(existingS2?.locked !== undefined ? {locked: existingS2.locked} : {}),
+                ...(existingS2?.lockedAt !== undefined ? {lockedAt: existingS2.lockedAt} : {}),
+                ...(existingS2?.lockedBy !== undefined ? {lockedBy: existingS2.lockedBy} : {}),
             });
         }
 

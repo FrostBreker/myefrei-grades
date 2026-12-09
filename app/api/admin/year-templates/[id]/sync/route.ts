@@ -1,7 +1,7 @@
-import {NextResponse} from "next/server";
+import {after, NextResponse} from "next/server";
 import {getYearTemplateById} from "@lib/grades/yearTemplateService";
 import {syncUserSemestersWithYearTemplate} from "@lib/grades/semesterService";
-import {requestAdminCheck} from "@lib/api/request_check";
+import {requireAdmin} from "@lib/api/request_check";
 import {instrumentApiRoute, noticeError, recordCustomEvent} from "@lib/newrelic";
 import {updateSemesterGlobalStats} from "@api/grades/semesters/route";
 import {UserSemester} from "@lib/grades/types";
@@ -16,8 +16,8 @@ interface RouteParams {
 export async function POST(request: Request, {params}: RouteParams) {
     return instrumentApiRoute('admin/year-templates/[id]/sync/POST', async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const {errorResponse} = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const {id} = await params;
 
@@ -33,37 +33,37 @@ export async function POST(request: Request, {params}: RouteParams) {
             // Sync all users with this template
             const updatedCount = await syncUserSemestersWithYearTemplate(id);
 
-            for (let i = 0; i < template.semesters.length; i++) {
-                const semester = template.semesters[i];
-                // Verify user owns this semester
-                const existingSemester: UserSemester = {
-                    semester: semester.semester,
-                    academicYear: template.academicYear,
-                    ues: [],
-                    filiere: template.filiere,
-                    groupe: "",
-                    branch: "",
-                    _id: "",
-                    average: 0,
-                    cursus: template.cursus,
-                    templateId: template._id,
-                    templateVersion: template.version,
-                    name: template.name,
-                    code: template.code,
-                    createdAt: template.createdAt,
-                    userId: "",
-                    locked: false,
-                    updatedAt: template.updatedAt,
-                    ectsObtained: 0,
-                    totalECTS: 0,
-                    userEmail: ""
+            after(async () => {
+                for (let i = 0; i < template.semesters.length; i++) {
+                    const semester = template.semesters[i];
+                    const existingSemester: UserSemester = {
+                        semester: semester.semester,
+                        academicYear: template.academicYear,
+                        ues: [],
+                        filiere: template.filiere,
+                        groupe: "",
+                        branch: "",
+                        _id: "",
+                        average: 0,
+                        cursus: template.cursus,
+                        templateId: template._id,
+                        templateVersion: template.version,
+                        name: template.name,
+                        code: template.code,
+                        createdAt: template.createdAt,
+                        userId: "",
+                        locked: false,
+                        updatedAt: template.updatedAt,
+                        ectsObtained: 0,
+                        totalECTS: 0,
+                        userEmail: ""
+                    };
+                    await Promise.allSettled([
+                        updateSemesterGlobalStats(existingSemester, existingSemester.filiere, false),
+                        updateSemesterGlobalStats(existingSemester, existingSemester.cursus, true),
+                    ]);
                 }
-                // /!\ WILL NOT BE AWAITED TO NOT DELAY RESPONSE
-                /* NOT AWAITED */
-                updateSemesterGlobalStats(existingSemester, existingSemester.filiere, false); // Update global stats after grades update for filiere
-                updateSemesterGlobalStats(existingSemester, existingSemester.cursus, true); // Update global stats after grades update for cursus
-                // END OF NOT AWAITED /!\
-            }
+            });
 
             // Record sync operation
             recordCustomEvent('TemplateSync', {

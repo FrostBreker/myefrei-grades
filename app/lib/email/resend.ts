@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto';
 import { Resend } from 'resend';
 import { setEmailServiceRateLimited } from './emailServiceState';
 
@@ -24,7 +25,7 @@ export async function sendVerificationEmail({ to, code, firstName }: SendVerific
     const { data, error } = await resend.emails.send({
         from: 'MyEFREI Grades <hello@genivo.fr>',
         to: to,
-        subject: 'Bienvenue sur MyEFREI Grades',
+        subject: `[${code}] Code de vérification MyEFREI Grades`,
         replyTo: 'donatien.faraut@efrei.net',
         html: `
 <!DOCTYPE html>
@@ -134,6 +135,6 @@ Cet email a été envoyé à ${to} depuis grades.genivo.fr
 }
 
 export function generateVerificationCode(): number {
-    // Generate a 6-digit code
-    return Math.floor(100000 + Math.random() * 900000);
+    // Generate a cryptographically secure 6-digit code
+    return randomInt(100000, 1000000);
 }

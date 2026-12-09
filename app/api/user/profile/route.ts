@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
-import {requestAuthCheck} from "@lib/api/request_check";
+import {requireAuth} from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
 // Regex pour les noms (lettres, accents, tirets, apostrophes, espaces)
@@ -74,8 +74,8 @@ function validateStudentNumber(studentNumber: string): { valid: boolean; error?:
 export async function GET() {
     return instrumentApiRoute('user/profile/GET', async () => {
         try {
-            const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            const { session, errorResponse } = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             const client = await clientPromise;
             const db = client.db();
@@ -106,8 +106,8 @@ export async function GET() {
 export async function PUT(request: NextRequest) {
     return instrumentApiRoute('user/profile/PUT', async () => {
         try {
-            const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            const { session, errorResponse } = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             const body = await request.json();
             const { firstName, lastName, studentNumber, nameInStats } = body;
