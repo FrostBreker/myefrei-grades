@@ -136,6 +136,7 @@ export interface AcademicPath {
     cursus: Cursus;
     filiere: Filiere;
     groupe: Groupe;
+    branch?: Branch;
     academicYear: string;
     isActive: boolean;
     createdAt: Date;

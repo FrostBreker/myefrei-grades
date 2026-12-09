@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
-import { AcademicYearTemplateDB } from "@lib/grades/types";
+import { AcademicYearTemplateDB, Cursus } from "@lib/grades/types";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
 export async function GET(request: Request) {
@@ -14,10 +14,22 @@ export async function GET(request: Request) {
             if (!cursus || !filiere || !groupe || !academicYear) {
                 return NextResponse.json({ error: "Missing parameters" }, { status: 400 });
             }
-            const code = `${cursus}_${filiere}_${groupe}_${academicYear}`.toUpperCase();
             const client = await clientPromise;
             const db = client.db();
-            const template = await db.collection<AcademicYearTemplateDB>("academicYearTemplates").findOne({ code });
+            const collection = db.collection<AcademicYearTemplateDB>("academicYearTemplates");
+
+            // Query by exact structural fields first, with fallback to generated code
+            let template = await collection.findOne({
+                cursus: cursus as Cursus,
+                filiere,
+                groupe,
+                academicYear,
+            });
+            if (!template) {
+                const code = `${cursus}_${filiere}_${groupe}_${academicYear}`.toUpperCase();
+                template = await collection.findOne({ code });
+            }
+
             if (!template) {
                 return NextResponse.json({ error: "Template not found" }, { status: 404 });
             }

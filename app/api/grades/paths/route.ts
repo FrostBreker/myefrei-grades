@@ -4,12 +4,14 @@ import {
     getAcademicProfile,
     addAcademicPath,
     setActivePath,
-    removeAcademicPath
+    removeAcademicPath,
+    updatePathBranch,
+    replaceAcademicPath
 } from "@lib/grades/profileService";
 import {AcademicPath, Branch, Cursus, Filiere, Groupe} from "@lib/grades/types";
 import {getCurrentAcademicYear, isAcademicYearLocked} from "@lib/grades/utils";
 import {requestAuthCheck} from "@lib/api/request_check";
-import { instrumentApiRoute, noticeError } from "@lib/newrelic";
+import {instrumentApiRoute, noticeError} from "@lib/newrelic";
 
 /**
  * GET - Get user's academic profile with all paths
@@ -18,7 +20,9 @@ export async function GET() {
     return instrumentApiRoute('grades/paths/GET', async () => {
         try {
             const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            if (!session || !session.user?.email) {
+                return NextResponse.json({error: "Non autorisé"}, {status: 401});
+            }
 
             const client = await clientPromise;
             const db = client.db();
@@ -46,7 +50,7 @@ export async function GET() {
             });
         } catch (error) {
             console.error("Error getting academic profile:", error);
-            if (error instanceof Error) noticeError(error, { route: 'grades/paths/GET' });
+            if (error instanceof Error) noticeError(error, {route: 'grades/paths/GET'});
             return NextResponse.json(
                 {error: "Erreur serveur"},
                 {status: 500}
@@ -62,13 +66,15 @@ export async function POST(request: Request) {
     return instrumentApiRoute('grades/paths/POST', async () => {
         try {
             const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            if (!session || !session.user?.email) {
+                return NextResponse.json({error: "Non autorisé"}, {status: 401});
+            }
 
             const {cursus, filiere, groupe, branch, academicYear, setAsActive} = await request.json();
 
             if (!cursus || !filiere || !groupe) {
                 return NextResponse.json(
-                    {error: "Cursus, filière et groupe requis"},
+                    {error: "Cursus, promo/niveau et cohorte requis"},
                     {status: 400}
                 );
             }
@@ -78,13 +84,6 @@ export async function POST(request: Request) {
             const user = await db.collection('users').findOne({email: session.user.email});
 
             if (!user) {
-                return NextResponse.json(
-                    {error: "Utilisateur non trouvé"},
-                    {status: 404}
-                );
-            }
-
-            if (!session.user.email) {
                 return NextResponse.json(
                     {error: "Utilisateur non trouvé"},
                     {status: 404}
@@ -113,7 +112,7 @@ export async function POST(request: Request) {
                 cursus as Cursus,
                 filiere as Filiere,
                 groupe as Groupe,
-                branch as Branch,
+                (branch || "") as Branch,
                 targetAcademicYear,
                 effectiveSetAsActive,
                 session.user.email
@@ -125,7 +124,7 @@ export async function POST(request: Request) {
             });
         } catch (error) {
             console.error("Error adding academic path:", error);
-            if (error instanceof Error) noticeError(error, { route: 'grades/paths/POST' });
+            if (error instanceof Error) noticeError(error, {route: 'grades/paths/POST'});
             return NextResponse.json(
                 {error: "Erreur serveur"},
                 {status: 500}
@@ -141,7 +140,9 @@ export async function PUT(request: Request) {
     return instrumentApiRoute('grades/paths/PUT', async () => {
         try {
             const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            if (!session || !session.user?.email) {
+                return NextResponse.json({error: "Non autorisé"}, {status: 401});
+            }
 
             const {pathId} = await request.json();
 
@@ -171,7 +172,7 @@ export async function PUT(request: Request) {
             });
         } catch (error) {
             console.error("Error setting active path:", error);
-            if (error instanceof Error) noticeError(error, { route: 'grades/paths/PUT' });
+            if (error instanceof Error) noticeError(error, {route: 'grades/paths/PUT'});
             return NextResponse.json(
                 {error: "Erreur serveur"},
                 {status: 500}
@@ -181,13 +182,147 @@ export async function PUT(request: Request) {
 }
 
 /**
- * DELETE - Remove an academic path
+ * PATCH - Atomically update a path:
+ *  - action: "change_branch" -> update only the Classe (branch) with zero grade loss
+ *  - action: "replace_path"  -> atomically switch path/cohort with optional grade preservation
+ *    (works for both open years and correcting mistaken past-year paths)
+ */
+export async function PATCH(request: Request) {
+    return instrumentApiRoute('grades/paths/PATCH', async () => {
+        try {
+            const session = await requestAuthCheck();
+            if (!session || !session.user?.email) {
+                return NextResponse.json({error: "Non autorisé"}, {status: 401});
+            }
+
+            const body = await request.json();
+            const {action, pathId} = body;
+
+            if (!pathId || !action) {
+                return NextResponse.json(
+                    {error: "Paramètres manquants (action et pathId requis)"},
+                    {status: 400}
+                );
+            }
+
+            const client = await clientPromise;
+            const db = client.db();
+            const user = await db.collection('users').findOne({email: session.user.email});
+
+            if (!user) {
+                return NextResponse.json(
+                    {error: "Utilisateur non trouvé"},
+                    {status: 404}
+                );
+            }
+
+            if (action === "change_branch") {
+                const {branch} = body;
+                if (typeof branch !== "string" || !branch.trim()) {
+                    return NextResponse.json(
+                        {error: "Classe requise"},
+                        {status: 400}
+                    );
+                }
+
+                const profile = await updatePathBranch(
+                    user._id.toString(),
+                    pathId,
+                    branch.trim() as Branch
+                );
+
+                if (!profile) {
+                    return NextResponse.json(
+                        {error: "Parcours non trouvé"},
+                        {status: 404}
+                    );
+                }
+
+                return NextResponse.json({
+                    success: true,
+                    profile
+                });
+            }
+
+            if (action === "replace_path") {
+                const {
+                    cursus,
+                    filiere,
+                    groupe,
+                    branch,
+                    academicYear,
+                    preserveCommonGrades = true
+                } = body;
+
+                if (!cursus || !filiere || !groupe || !academicYear) {
+                    return NextResponse.json(
+                        {error: "Cursus, promo/niveau, cohorte et année académique requis"},
+                        {status: 400}
+                    );
+                }
+
+                try {
+                    const result = await replaceAcademicPath(
+                        user._id.toString(),
+                        session.user.email,
+                        pathId,
+                        cursus as Cursus,
+                        filiere as Filiere,
+                        groupe as Groupe,
+                        (branch || "") as Branch,
+                        academicYear as string,
+                        preserveCommonGrades !== false
+                    );
+
+                    if (!result) {
+                        return NextResponse.json(
+                            {error: "Parcours non trouvé"},
+                            {status: 404}
+                        );
+                    }
+
+                    return NextResponse.json({
+                        success: true,
+                        profile: result.profile,
+                        preservedGradesCount: result.preservedGradesCount
+                    });
+                } catch (err) {
+                    if (err instanceof Error && err.message === "CONFLICT_YEAR") {
+                        return NextResponse.json(
+                            {error: `Vous avez déjà un autre parcours pour l'année ${academicYear}`},
+                            {status: 409}
+                        );
+                    }
+                    throw err;
+                }
+            }
+
+            return NextResponse.json(
+                {error: "Action non reconnue"},
+                {status: 400}
+            );
+        } catch (error) {
+            console.error("Error patching academic path:", error);
+            if (error instanceof Error) noticeError(error, {route: 'grades/paths/PATCH'});
+            return NextResponse.json(
+                {error: "Erreur serveur"},
+                {status: 500}
+            );
+        }
+    });
+}
+
+/**
+ * DELETE - Remove an academic path (allowed for both open and mistaken past-year paths,
+ * as long as the user keeps at least 1 path).
  */
 export async function DELETE(request: Request) {
     return instrumentApiRoute('grades/paths/DELETE', async () => {
         try {
             const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            if (!session || !session.user?.email) {
+                return NextResponse.json({error: "Non autorisé"}, {status: 401});
+            }
 
             const {searchParams} = new URL(request.url);
             const pathId = searchParams.get('pathId');
@@ -221,7 +356,8 @@ export async function DELETE(request: Request) {
                 );
             }
 
-            const path = academicProfile.paths.find((p: AcademicPath) => p.id === pathId);
+            const paths = (academicProfile.paths || []) as AcademicPath[];
+            const path = paths.find((p: AcademicPath) => p.id === pathId);
             if (!path) {
                 return NextResponse.json(
                     {error: "Parcours non trouvé"},
@@ -229,10 +365,11 @@ export async function DELETE(request: Request) {
                 );
             }
 
-            if (isAcademicYearLocked(path.academicYear)) {
+            // Ensure the user keeps at least 1 path (use PATCH replace_path to replace the only path)
+            if (paths.length <= 1) {
                 return NextResponse.json(
-                    {error: `Impossible de supprimer ou remplacer un parcours d'une année clôturée (${path.academicYear})`},
-                    {status: 403}
+                    {error: "Impossible de supprimer votre unique parcours. Utilisez « Changer mon parcours » pour le modifier."},
+                    {status: 400}
                 );
             }
 
@@ -245,7 +382,7 @@ export async function DELETE(request: Request) {
                 );
             }
 
-            // If the path has been removed, now we need to remove associated semesters
+            // Remove associated semesters
             await db.collection('userSemesters').deleteMany({
                 userId: user._id,
                 cursus: path.cursus,
@@ -260,7 +397,7 @@ export async function DELETE(request: Request) {
             });
         } catch (error) {
             console.error("Error removing academic path:", error);
-            if (error instanceof Error) noticeError(error, { route: 'grades/paths/DELETE' });
+            if (error instanceof Error) noticeError(error, {route: 'grades/paths/DELETE'});
             return NextResponse.json(
                 {error: "Erreur serveur"},
                 {status: 500}
