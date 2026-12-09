@@ -1,10 +1,8 @@
 "use client";
 
-import {useEffect} from "react";
 import {useQueryState} from "nuqs";
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select";
 import {UserSemestersFormated} from "@components/pages/StatisticsPage";
-import {getLatestActiveSemester} from "@lib/grades/utils";
 
 type StatisticsSemesterSelectorProps = {
     semesters: UserSemestersFormated[];
@@ -26,24 +24,19 @@ export function StatisticsSemesterSelector({semesters, selectedSemester}: Statis
     const [semesterId, setSemesterId] = useQueryState("semesterId", {
         defaultValue: "",
         shallow: false,
-    })
+    });
 
-    useEffect(() => {
-        if (semesterId === "" || semesterId?.length === 0) {
-            const defaultSemester = selectedSemester ?? getLatestActiveSemester(semesters) ?? semesters[0];
-            if (defaultSemester) {
-                setSemesterId(defaultSemester._id).then();
-            }
-        }
-    }, [semesterId, semesters, selectedSemester, setSemesterId]);
+    const currentValue = semesterId || selectedSemester?._id || "";
 
     return (
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2">
             <span className="text-sm text-muted-foreground">Semestre :</span>
             <Select
-                value={selectedSemester?._id}
+                value={currentValue}
                 onValueChange={(id) => {
-                    setSemesterId(id).then();
+                    if (id && id !== currentValue) {
+                        setSemesterId(id).then();
+                    }
                 }}
             >
                 <SelectTrigger className="w-full sm:w-70 cursor-pointer">

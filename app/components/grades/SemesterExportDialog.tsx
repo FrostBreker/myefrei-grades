@@ -16,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Download, FileText, Image as ImageIcon, Printer, Share2 } from "lucide-react";
 import { UE, UserSemester } from "@lib/grades/types";
 import {
+    calculateECTSObtained,
     calculateModuleAverage,
     calculateSemesterAverage,
     calculateUEAverage,
@@ -30,6 +31,7 @@ interface SemesterExportDialogProps {
     onOpenChange: (open: boolean) => void;
     semester: UserSemester;
     uesOverride?: UE[];
+    isSimulation?: boolean;
 }
 
 function getMentionLabel(average: number | null): string {
@@ -75,6 +77,7 @@ export default function SemesterExportDialog({
     onOpenChange,
     semester,
     uesOverride,
+    isSimulation = false,
 }: SemesterExportDialogProps) {
     const [showExactAverage, setShowExactAverage] = useState(true);
     const [showUeDetails, setShowUeDetails] = useState(true);
@@ -88,16 +91,21 @@ export default function SemesterExportDialog({
         const { average } = calculateSemesterAverage(ues);
         const countedUes = ues.filter((u) => !(u.ects <= 0 && u.coefficient <= 0));
         const totalECTS = countedUes.reduce((s, u) => s + Math.max(0, u.ects), 0);
-        const ueRows = countedUes.map((u) => ({
-            code: u.code,
-            name: u.name,
-            ects: u.ects,
-            avg: calculateUEAverage(u),
-        }));
-        const ectsObtained = ueRows.reduce(
-            (s, u) => s + (u.avg !== null && u.avg >= 10 ? u.ects : 0),
-            0
-        );
+        const ueRows = countedUes.map((u) => {
+            const totalGrades = u.modules.reduce((acc, m) => acc + m.grades.length, 0);
+            const filledGrades = u.modules.reduce(
+                (acc, m) => acc + m.grades.filter((g) => resolveGradeEntryValue(g) !== null).length,
+                0
+            );
+            return {
+                code: u.code,
+                name: u.name,
+                ects: u.ects,
+                avg: calculateUEAverage(u),
+                isComplete: totalGrades > 0 && filledGrades === totalGrades,
+            };
+        });
+        const ectsObtained = calculateECTSObtained(ues);
         const validatedCount = ueRows.filter((u) => u.avg !== null && u.avg >= 10).length;
         return {
             average,
@@ -214,13 +222,15 @@ export default function SemesterExportDialog({
     .pass { color: #059669; }
     .fail { color: #dc2626; }
     .footer { margin-top: 24px; padding-top: 10px; border-top: 1px solid #e5e7eb; font-size: 10px; color: #9ca3af; display: flex; justify-content: space-between; }
+    .sim-banner { background: #f5f3ff; border: 1px solid #c4b5fd; color: #6d28d9; border-radius: 8px; padding: 8px 12px; margin-bottom: 16px; font-weight: 700; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
     @media print { body { margin: 12mm; } }
 </style>
 </head>
 <body>
+    ${isSimulation ? `<div class="sim-banner">SIMULATION (WHAT-IF) — Notes projetées non enregistrées</div>` : ""}
     <div class="header">
         <div>
-            <div class="brand">MyEFREI Grades — Relevé récapitulatif</div>
+            <div class="brand">MyEFREI Grades — ${isSimulation ? "Relevé de simulation" : "Relevé récapitulatif"}</div>
             <h1>${escapeHtml(semLabel)}</h1>
             <div class="subtitle">${escapeHtml(semester.cursus)} • ${escapeHtml(semester.filiere)} • ${escapeHtml(semester.groupe)}${semester.branch ? ` (${escapeHtml(semester.branch)})` : ""} • ${escapeHtml(semester.academicYear)}</div>
         </div>
@@ -263,7 +273,9 @@ export default function SemesterExportDialog({
     const handleDownloadCardPng = () => {
         const width = 1080;
         const ueSlice = showUeDetails ? summary.ueRows.slice(0, 6) : [];
-        const height = showUeDetails && ueSlice.length > 0 ? 780 + ueSlice.length * 76 : 740;
+        const hiddenUesCount = showUeDetails ? Math.max(0, summary.ueRows.length - ueSlice.length) : 0;
+        const extraHeight = hiddenUesCount > 0 ? 44 : 0;
+        const height = showUeDetails && ueSlice.length > 0 ? 780 + ueSlice.length * 76 + extraHeight : 740;
 
         const canvas = document.createElement("canvas");
         canvas.width = width;
@@ -311,6 +323,15 @@ export default function SemesterExportDialog({
         ctx.fillStyle = "#ffffff";
         ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, sans-serif";
         ctx.fillText("MYEFREI GRADES", 104, 97);
+
+        if (isSimulation) {
+            ctx.fillStyle = "#7c3aed";
+            drawRoundedRect(ctx, 340, 68, 190, 44, 22);
+            ctx.fill();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillText("SIMULATION", 374, 97);
+        }
 
         // Title & Path
         ctx.fillStyle = textPrimary;
@@ -389,6 +410,8 @@ export default function SemesterExportDialog({
                         : "–"
                     : ue.avg !== null && ue.avg >= 10
                     ? "Validée ✓"
+                    : ue.avg !== null && ue.isComplete
+                    ? "Non validée"
                     : "En cours";
                 ctx.textAlign = "right";
                 ctx.fillStyle =
@@ -396,6 +419,10 @@ export default function SemesterExportDialog({
                         ? isDark
                             ? "#34d399"
                             : "#059669"
+                        : ue.avg !== null && ue.isComplete
+                        ? isDark
+                            ? "#f87171"
+                            : "#dc2626"
                         : textMuted;
                 ctx.fillText(valText, width - 72, cursorY + 22);
                 ctx.textAlign = "left";
@@ -415,6 +442,16 @@ export default function SemesterExportDialog({
                 }
 
                 cursorY += 76;
+            }
+
+            if (hiddenUesCount > 0) {
+                ctx.fillStyle = textMuted;
+                ctx.font = "500 20px -apple-system, BlinkMacSystemFont, sans-serif";
+                ctx.fillText(
+                    `+${hiddenUesCount} autre${hiddenUesCount > 1 ? "s" : ""} UE${hiddenUesCount > 1 ? "s" : ""}`,
+                    72,
+                    cursorY + 18
+                );
             }
         }
 
@@ -466,9 +503,16 @@ export default function SemesterExportDialog({
                             }`}
                         >
                             <div className="flex items-center justify-between gap-2">
-                                <Badge className="bg-indigo-600 text-white border-0 text-[10px] tracking-wider">
-                                    MYEFREI GRADES
-                                </Badge>
+                                <div className="flex items-center gap-1.5">
+                                    <Badge className="bg-indigo-600 text-white border-0 text-[10px] tracking-wider">
+                                        MYEFREI GRADES
+                                    </Badge>
+                                    {isSimulation && (
+                                        <Badge className="bg-violet-600 text-white border-0 text-[10px] tracking-wider">
+                                            SIMULATION
+                                        </Badge>
+                                    )}
+                                </div>
                                 <span className="text-[11px] opacity-75">
                                     {semester.filiere} {semester.groupe} • {semester.academicYear}
                                 </span>
@@ -510,7 +554,7 @@ export default function SemesterExportDialog({
 
                             {showUeDetails && summary.ueRows.length > 0 && (
                                 <div className="space-y-2">
-                                    {summary.ueRows.slice(0, 5).map((ue) => (
+                                    {summary.ueRows.slice(0, 6).map((ue) => (
                                         <div key={ue.code} className="space-y-1 text-xs">
                                             <div className="flex items-center justify-between gap-2">
                                                 <span className="truncate font-medium">
@@ -523,6 +567,8 @@ export default function SemesterExportDialog({
                                                             : "–"
                                                         : ue.avg !== null && ue.avg >= 10
                                                         ? "Validée ✓"
+                                                        : ue.avg !== null && ue.isComplete
+                                                        ? "Non validée"
                                                         : "En cours"}
                                                 </span>
                                             </div>
@@ -538,6 +584,11 @@ export default function SemesterExportDialog({
                                             </div>
                                         </div>
                                     ))}
+                                    {summary.ueRows.length > 6 && (
+                                        <p className="text-[11px] opacity-75 pt-0.5">
+                                            +{summary.ueRows.length - 6} autre{summary.ueRows.length - 6 > 1 ? "s" : ""} UE{summary.ueRows.length - 6 > 1 ? "s" : ""}
+                                        </p>
+                                    )}
                                 </div>
                             )}
                         </div>

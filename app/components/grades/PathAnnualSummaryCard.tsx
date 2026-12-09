@@ -7,7 +7,8 @@ import { CheckCircle2, Clock, History, Trophy } from "lucide-react";
 import { AcademicPath, StudentOfficialRankingView, UserSemester } from "@lib/grades/types";
 import {
     getDisplaySemesterShortLabel,
-    isAcademicYearLocked
+    isAcademicYearLocked,
+    isSemesterComplete
 } from "@lib/grades/utils";
 
 interface PathAnnualSummaryCardProps {
@@ -38,6 +39,12 @@ export default function PathAnnualSummaryCard({
 
     const totalEctsObtained = (s1?.ectsObtained ?? 0) + (s2?.ectsObtained ?? 0);
     const totalEctsTarget = (s1?.totalECTS ?? 0) + (s2?.totalECTS ?? 0);
+
+    const s1Short = getDisplaySemesterShortLabel(path.filiere, 1);
+    const s2Short = getDisplaySemesterShortLabel(path.filiere, 2);
+    const hasS1Avg = s1?.average !== null && s1?.average !== undefined;
+    const hasS2Avg = s2?.average !== null && s2?.average !== undefined;
+    const isS2Partial = Boolean(s2 && hasS2Avg && !isSemesterComplete(s2.ues));
 
     const isOfficialJury = officialRanking?.source === "official";
 
@@ -98,11 +105,19 @@ export default function PathAnnualSummaryCard({
                         </div>
                         {officialRanking?.annualAverage !== null &&
                             officialRanking?.annualAverage !== undefined &&
-                            calculatedAnnualAvg !== null && (
+                            calculatedAnnualAvg !== null ? (
                                 <div className="text-[11px] text-muted-foreground">
                                     Calculée : {calculatedAnnualAvg.toFixed(2)}/20
                                 </div>
-                            )}
+                            ) : calculatedAnnualAvg !== null && isS2Partial ? (
+                                <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                                    Provisoire ({s2Short} en cours)
+                                </div>
+                            ) : calculatedAnnualAvg !== null && hasS1Avg && !hasS2Avg ? (
+                                <div className="text-[11px] text-muted-foreground">
+                                    Basée sur {s1Short} uniquement
+                                </div>
+                            ) : null}
                     </div>
 
                     <div className="p-3 rounded-lg bg-background/80 border">
@@ -112,7 +127,9 @@ export default function PathAnnualSummaryCard({
                         </div>
                         <div className="text-[11px] text-muted-foreground">
                             {semAvgs.length === 2
-                                ? `${getDisplaySemesterShortLabel(path.filiere, 1)} + ${getDisplaySemesterShortLabel(path.filiere, 2)}`
+                                ? isS2Partial
+                                    ? `${s1Short} + ${s2Short} (en cours)`
+                                    : `${s1Short} + ${s2Short}`
                                 : semAvgs.length === 1
                                     ? "Provisoire (1 sem.)"
                                     : "En attente"}

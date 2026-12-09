@@ -24,6 +24,7 @@ import {
     Sparkles,
 } from "lucide-react";
 import { UE } from "@lib/grades/types";
+import { toast } from "@components/ui/ToastProvider";
 import {
     applyImportedGrades,
     buildMyEfreiImportPreview,
@@ -76,7 +77,7 @@ export default function ImportMyEfreiDialog({
                 setRawText(text);
             }
         } catch {
-            // Clipboard permission denied or unavailable; user can paste manually with Cmd/Ctrl+V
+            toast.info("Accès au presse-papiers refusé : colle directement avec Cmd/Ctrl + V dans le champ ci-dessous.");
         }
     };
 
@@ -284,6 +285,29 @@ export default function ImportMyEfreiDialog({
                                             </span>
                                             . (Vérifie que tu es sur le bon semestre si la majorité des modules sont absents.)
                                         </p>
+                                    </div>
+                                )}
+
+                                {/* Unmatched evaluations warning */}
+                                {preview.unmatchedEvaluations.length > 0 && (
+                                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1.5">
+                                        <div className="font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                            {preview.unmatchedEvaluations.length} évaluation
+                                            {preview.unmatchedEvaluations.length > 1 ? "s" : ""} ignorée
+                                            {preview.unmatchedEvaluations.length > 1 ? "s" : ""} (non correspondante
+                                            {preview.unmatchedEvaluations.length > 1 ? "s" : ""})
+                                        </div>
+                                        <p className="text-amber-700/90 dark:text-amber-300/90">
+                                            Ces notes ont été détectées dans des modules connus mais n&apos;ont pas trouvé d&apos;évaluation correspondante dans la maquette :
+                                        </p>
+                                        <ul className="space-y-0.5 max-h-28 overflow-y-auto text-amber-800/90 dark:text-amber-200/90 font-mono text-[11px]">
+                                            {preview.unmatchedEvaluations.map((ev, idx) => (
+                                                <li key={`${ev.moduleCode}-${ev.type}-${idx}`}>
+                                                    • {ev.moduleCode} — {ev.type} ({ev.label}) : {ev.grade.toFixed(2)}
+                                                </li>
+                                            ))}
+                                        </ul>
                                     </div>
                                 )}
 

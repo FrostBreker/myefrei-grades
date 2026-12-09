@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import {
     Select,
     SelectContent,
@@ -24,7 +25,7 @@ import {
     AcademicPath,
     StudentOfficialRankingView
 } from "@lib/grades/types";
-import { getDisplaySemesterLabel, isAcademicYearLocked } from "@lib/grades/utils";
+import { getDisplaySemesterLabel, getLatestActiveSemester, isAcademicYearLocked } from "@lib/grades/utils";
 import SemesterGradesEditor from "./SemesterGradesEditor";
 import GradeSemesterTab from "@components/grades/GradeSemesterTab";
 import PathAnnualSummaryCard from "@components/grades/PathAnnualSummaryCard";
@@ -67,11 +68,18 @@ export default function GradesPage({
         [profile.paths]
     );
 
-    const [activePath, setActivePath] = useState<AcademicPath | null>(
-        initialProfile.paths.find((p: AcademicPath) => p.isActive) ||
-            [...initialProfile.paths].sort((a, b) => b.academicYear.localeCompare(a.academicYear))[0] ||
-            null
+    const [viewedPathId, setViewedPathId] = useState<string>(
+        initialProfile.paths.find((p: AcademicPath) => p.isActive)?.id ||
+            [...initialProfile.paths].sort((a, b) => b.academicYear.localeCompare(a.academicYear))[0]?.id ||
+            ""
     );
+    const activePath = useMemo<AcademicPath | null>(
+        () => profile.paths.find((p) => p.id === viewedPathId) || sortedPaths[0] || null,
+        [profile.paths, viewedPathId, sortedPaths]
+    );
+    const [settingActivePath, setSettingActivePath] = useState<boolean>(false);
+
+    const [selectedSemesterTabByPath, setSelectedSemesterTabByPath] = useState<Record<string, "s1" | "s2">>({});
 
     const [editingSemester, setEditingSemesterState] = useState<UserSemester | null>(null);
     const [openInSimulation, setOpenInSimulation] = useState<boolean>(false);
@@ -81,10 +89,56 @@ export default function GradesPage({
         sem: UserSemester,
         options?: { simulationMode?: boolean; openImport?: boolean }
     ) => {
+        const matchingPath = profile.paths.find(
+            (p) =>
+                p.cursus === sem.cursus &&
+                p.filiere === sem.filiere &&
+                p.groupe === sem.groupe &&
+                p.academicYear === sem.academicYear
+        );
+        if (matchingPath) {
+            setSelectedSemesterTabByPath((prev) => ({
+                ...prev,
+                [matchingPath.id]: sem.semester === 2 ? "s2" : "s1",
+            }));
+        }
         setOpenInSimulation(Boolean(options?.simulationMode));
         setOpenInImport(Boolean(options?.openImport));
         setEditingSemesterState(sem);
     };
+
+    // Support deep-linking from StudentDashboard: /grades?semester=<id>&edit=1
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const params = new URLSearchParams(window.location.search);
+        const semesterIdParam = params.get("semester");
+        const editParam = params.get("edit");
+        if (!semesterIdParam) return;
+
+        const targetSem = initialSemesters.find((s) => s._id === semesterIdParam);
+        if (!targetSem) return;
+
+        const matchingPath = initialProfile.paths.find(
+            (p) =>
+                p.cursus === targetSem.cursus &&
+                p.filiere === targetSem.filiere &&
+                p.groupe === targetSem.groupe &&
+                p.academicYear === targetSem.academicYear
+        );
+        if (matchingPath) {
+            setViewedPathId(matchingPath.id);
+            setSelectedSemesterTabByPath((prev) => ({
+                ...prev,
+                [matchingPath.id]: targetSem.semester === 2 ? "s2" : "s1",
+            }));
+        }
+        if (editParam === "1" || editParam === "true") {
+            setEditingSemesterState(targetSem);
+        }
+        window.history.replaceState(null, "", "/grades");
+        // Only run once on initial mount for deep-link handling
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // State for available branches (cached by path key) and selected branch per semester
     const [branchesByPath, setBranchesByPath] = useState<Record<string, string[]>>(initialBranchesByPath);
@@ -128,12 +182,24 @@ export default function GradesPage({
                 const sorted = [...profileData.profile.paths].sort((a: AcademicPath, b: AcademicPath) =>
                     b.academicYear.localeCompare(a.academicYear)
                 );
-                const active = profileData.profile.paths.find((p: AcademicPath) => p.isActive);
-                setActivePath(active || sorted[0] || null);
+                setViewedPathId((prevId) => {
+                    if (prevId && profileData.profile.paths.some((p: AcademicPath) => p.id === prevId)) {
+                        return prevId;
+                    }
+                    const active = profileData.profile.paths.find((p: AcademicPath) => p.isActive);
+                    return active?.id || sorted[0]?.id || "";
+                });
             }
 
             if (semestersData.success) {
                 setSemesters(semestersData.semesters);
+                setSelectedBranches((prev) => {
+                    const next: Record<string, string> = { ...prev };
+                    for (const sem of semestersData.semesters as UserSemester[]) {
+                        next[sem._id] = sem.branch || "";
+                    }
+                    return next;
+                });
             }
 
             if (rankingsData.success) {
@@ -149,11 +215,8 @@ export default function GradesPage({
         }
     };
 
-    const handleSwitchPath = async (pathId: string) => {
-        const chosen = profile.paths.find((p) => p.id === pathId);
-        if (chosen) {
-            setActivePath(chosen);
-        }
+    const persistActivePath = async (pathId: string) => {
+        setSettingActivePath(true);
         try {
             const response = await fetch("/api/grades/paths", {
                 method: "PUT",
@@ -167,6 +230,17 @@ export default function GradesPage({
             }
         } catch (error) {
             console.error("Error switching path:", error);
+        } finally {
+            setSettingActivePath(false);
+        }
+    };
+
+    const handleSwitchPath = async (pathId: string) => {
+        setViewedPathId(pathId);
+        const chosen = profile.paths.find((p) => p.id === pathId);
+        // Only overwrite isActive in MongoDB when switching to an open/current year (never when merely viewing a past year)
+        if (chosen && !isAcademicYearLocked(chosen.academicYear) && !chosen.isActive) {
+            await persistActivePath(pathId);
         }
     };
 
@@ -337,6 +411,18 @@ export default function GradesPage({
                                 </Select>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
+                                {activePath && !activePath.isActive && !isAcademicYearLocked(activePath.academicYear) && (
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        disabled={settingActivePath}
+                                        onClick={() => persistActivePath(activePath.id)}
+                                        className="cursor-pointer"
+                                    >
+                                        Définir comme parcours actuel
+                                    </Button>
+                                )}
                                 <RequestNewPathDialog
                                     triggerLabel="Demander un parcours"
                                     triggerVariant="outline"
@@ -458,6 +544,9 @@ export default function GradesPage({
                     {semestersByPath.map(({ path, semesters: pathSemesters }) => {
                         const s1: UserSemester | undefined = pathSemesters.find((s) => s.semester === 1);
                         const s2: UserSemester | undefined = pathSemesters.find((s) => s.semester === 2);
+                        const latestInPath = getLatestActiveSemester(pathSemesters);
+                        const defaultSemTab: "s1" | "s2" = latestInPath?.semester === 2 ? "s2" : "s1";
+                        const activeSemTab = selectedSemesterTabByPath[path.id] ?? defaultSemTab;
 
                         return (
                             <TabsContent key={path.id} value={path.id} className="space-y-6">
@@ -471,7 +560,16 @@ export default function GradesPage({
                                 />
 
                                 {/* Semester tabs */}
-                                <Tabs defaultValue="s1" className="space-y-6">
+                                <Tabs
+                                    value={activeSemTab}
+                                    onValueChange={(val) =>
+                                        setSelectedSemesterTabByPath((prev) => ({
+                                            ...prev,
+                                            [path.id]: val === "s2" ? "s2" : "s1",
+                                        }))
+                                    }
+                                    className="space-y-6"
+                                >
                                     <TabsList className="grid w-full grid-cols-2">
                                         <TabsTrigger value="s1" className="cursor-pointer">
                                             {getDisplaySemesterLabel(path.filiere, 1)}

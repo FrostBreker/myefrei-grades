@@ -26,19 +26,20 @@ type Props = {
 
 function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, branches = [], selectedBranch = "", onBranchChange}: Props) {
     const [showBranchDialog, setShowBranchDialog] = useState(false);
+    const [branchDialogDismissed, setBranchDialogDismissed] = useState(false);
     const [tempSelectedBranch, setTempSelectedBranch] = useState(selectedBranch || "");
     const [exportOpen, setExportOpen] = useState(false);
     const resolvedFiliere = filiere ?? semester?.filiere;
     const displaySemNumber = getDisplaySemesterNumber(resolvedFiliere, semNumber);
     const displaySemLabel = getDisplaySemesterLabel(resolvedFiliere, semNumber);
 
-    // Ouvrir automatiquement la popup si des branches sont disponibles mais aucune n'est sélectionnée (sauf si verrouillé)
+    // Ouvrir automatiquement la popup si des branches sont disponibles mais aucune n'est sélectionnée (sauf si verrouillé ou fermé)
     useEffect(() => {
-        if (branches.length > 0 && !selectedBranch && semester && !semester.locked) {
+        if (branches.length > 0 && !selectedBranch && semester && !semester.locked && !branchDialogDismissed) {
             // Utiliser un microtask pour éviter l'erreur ESLint de setState synchrone
             queueMicrotask(() => setShowBranchDialog(true));
         }
-    }, [branches, selectedBranch, semester]);
+    }, [branches, selectedBranch, semester, branchDialogDismissed]);
 
     const handleConfirmBranch = () => {
         if (tempSelectedBranch && onBranchChange) {
@@ -49,23 +50,24 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
 
     return (
         <TabsContent value={"s" + semNumber}>
-            {/* Dialog pour forcer la sélection de branche */}
+            {/* Dialog pour inviter à sélectionner la classe (fermable pour pouvoir changer d'onglet) */}
             <Dialog open={showBranchDialog} onOpenChange={(open) => {
-                // Ne pas permettre de fermer si aucune branche n'est sélectionnée
-                if (!open && !selectedBranch) return;
                 setShowBranchDialog(open);
+                if (!open && !selectedBranch) {
+                    setBranchDialogDismissed(true);
+                }
             }}>
-                <DialogContent showCloseButton={!!selectedBranch}>
+                <DialogContent showCloseButton={true}>
                     <DialogHeader>
-                        <DialogTitle>Sélection du groupe</DialogTitle>
+                        <DialogTitle>Sélection de la classe</DialogTitle>
                         <DialogDescription>
-                            Veuillez sélectionner votre groupe pour le semestre {displaySemNumber}. Cette information est nécessaire pour afficher vos notes correctement.
+                            Veuillez sélectionner votre classe pour le semestre {displaySemNumber}. Cette information permet d&apos;afficher vos classements de classe correctement.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="py-4">
                         <Select value={tempSelectedBranch} onValueChange={setTempSelectedBranch}>
                             <SelectTrigger className="w-full cursor-pointer">
-                                <SelectValue placeholder="Sélectionnez votre groupe"/>
+                                <SelectValue placeholder="Sélectionnez votre classe"/>
                             </SelectTrigger>
                             <SelectContent>
                                 {branches.map((branch) => (
@@ -74,7 +76,18 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
                             </SelectContent>
                         </Select>
                     </div>
-                    <DialogFooter>
+                    <DialogFooter className="gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => {
+                                setShowBranchDialog(false);
+                                if (!selectedBranch) setBranchDialogDismissed(true);
+                            }}
+                            className="cursor-pointer"
+                        >
+                            Plus tard
+                        </Button>
                         <Button
                             onClick={handleConfirmBranch}
                             disabled={!tempSelectedBranch}
@@ -145,7 +158,7 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
                                                 </div>
                                             )
                                         }
-                                        <div className="text-xs text-muted-foreground">Classe / Groupe</div>
+                                        <div className="text-xs text-muted-foreground">Classe</div>
                                     </div>
                                 )}
                             </div>

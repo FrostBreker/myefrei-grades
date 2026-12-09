@@ -4,18 +4,21 @@ import { ObjectId } from "mongodb";
 import { User } from "@lib/user/types";
 import { UserSemester } from "@lib/grades/types";
 import { getUserSemesters } from "@lib/grades/semesterService";
+import { getAcademicProfile } from "@lib/grades/profileService";
 import {
     calculateECTSObtained,
     calculateModuleAverage,
     calculateSemesterAverage,
     calculateUEAverage,
     countValidatedUEs,
+    getCurrentAcademicYear,
     getDisplaySemesterLabel,
     getDisplaySemesterShortLabel,
     getLatestActiveSemester,
     resolveGradeEntryValue,
     sortSemestersMostRecentFirst,
 } from "@lib/grades/utils";
+import { PastYearHintCard } from "@components/grades/PastYearHintCard";
 import { GetGlobalStatistics } from "@lib/stats/global_statistics";
 import { UEWithModulesStats, UserStats } from "@lib/stats/types";
 import { TrendIndicator } from "@components/statistics/ComparisonIndicator";
@@ -92,6 +95,14 @@ function getProfileCompletionIssues(user: User): { missingProfile: boolean } {
     return { missingProfile };
 }
 
+function getStudentEntryYear(studentNumber?: string): number | null {
+    if (!studentNumber) return null;
+    const match = studentNumber.trim().match(/^(20\d{2})/);
+    if (!match) return null;
+    const year = parseInt(match[1], 10);
+    return Number.isNaN(year) ? null : year;
+}
+
 export default function StudentDashboard({ user }: StudentDashboardProps) {
     return (
         <div className="min-h-screen bg-background py-6 md:py-8">
@@ -108,8 +119,20 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
     const displayName = getDisplayName(user);
     const { missingProfile } = getProfileCompletionIssues(user);
 
-    const semesters = await getUserSemesters(user._id);
+    const [semesters, academicProfile] = await Promise.all([
+        getUserSemesters(user._id),
+        getAcademicProfile(user._id),
+    ]);
     const activeSemester = getLatestActiveSemester(semesters);
+
+    const currentAcademicYear = getCurrentAcademicYear();
+    const currentAcademicYearStart = parseInt(currentAcademicYear.split("-")[0], 10);
+    const studentEntryYear = getStudentEntryYear(user.studentNumber);
+    const shouldShowPastYearHint =
+        studentEntryYear !== null &&
+        !Number.isNaN(currentAcademicYearStart) &&
+        studentEntryYear < currentAcademicYearStart &&
+        (academicProfile?.paths?.length ?? 0) === 1;
 
     // Empty state: authenticated user has no semesters configured yet
     if (!activeSemester) {
@@ -176,15 +199,26 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
     const completionPct =
         gradeCounts.total > 0 ? Math.round((gradeCounts.filled / gradeCounts.total) * 100) : 0;
 
-    // Pick best ranking level available (overall > branch > group)
-    const primaryStatsLevel = stats?.overall ?? stats?.branch ?? stats?.group ?? null;
-    const primaryLevelLabel = stats?.overall
+    // Pick best ranking level available following EFREI hierarchy: Promo (spe) > Cohorte (group) > Classe (branch) > Cursus (overall)
+    const primaryStatsLevel = stats?.spe ?? stats?.group ?? stats?.branch ?? stats?.overall ?? null;
+    const primaryLevelLabel = stats?.spe
         ? `Promo ${activeSemester.filiere}`
-        : stats?.branch
-        ? `Filière ${stats.branch.groupName}`
         : stats?.group
-        ? `Groupe ${stats.group.groupName}`
+        ? `Cohorte ${stats.group.groupName}`
+        : stats?.branch
+        ? `Classe ${stats.branch.groupName}`
+        : stats?.overall
+        ? `Cursus ${activeSemester.cursus}`
         : activeSemester.filiere;
+    const primaryComparisonLabel = stats?.spe
+        ? "promo"
+        : stats?.group
+        ? "cohorte"
+        : stats?.branch
+        ? "classe"
+        : stats?.overall
+        ? `cursus ${activeSemester.cursus}`
+        : "promo";
 
     const primaryRank = primaryStatsLevel?.studentRank?.current ?? 0;
     const primaryRankDelta = primaryStatsLevel?.studentRank?.raw ?? 0;
@@ -202,17 +236,33 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
 
     const reliability = stats?.reliability ?? null;
     const estimatedRank =
-        reliability?.estimatedRankIfIncluded?.overall ??
-        reliability?.estimatedRankIfIncluded?.branch ??
+        reliability?.estimatedRankIfIncluded?.spe ??
         reliability?.estimatedRankIfIncluded?.group ??
+        reliability?.estimatedRankIfIncluded?.branch ??
+        reliability?.estimatedRankIfIncluded?.overall ??
         null;
 
-    // Map UE stats by code for promo comparison
+    // Map UE stats by code: Promo (spe) -> Cohorte (group) -> Classe (branch)
     const ueStatsMap = new Map<string, UEWithModulesStats>();
-    const sourceUeStats = stats?.overall?.ueStats ?? stats?.branch?.ueStats ?? stats?.group?.ueStats ?? [];
+    const ueStatsSourceLabel =
+        stats?.spe?.ueStats?.length
+            ? `Promo ${activeSemester.filiere}`
+            : stats?.group?.ueStats?.length
+            ? `Cohorte ${stats.group.groupName}`
+            : stats?.branch?.ueStats?.length
+            ? `Classe ${stats.branch.groupName}`
+            : "Promo";
+    const sourceUeStats =
+        stats?.spe?.ueStats?.length
+            ? stats.spe.ueStats
+            : stats?.group?.ueStats?.length
+            ? stats.group.ueStats
+            : stats?.branch?.ueStats ?? [];
     for (const ueStat of sourceUeStats) {
         ueStatsMap.set(ueStat.code, ueStat);
     }
+
+    const activeSemesterEditHref = `/grades?semester=${encodeURIComponent(activeSemester._id)}&edit=1`;
 
     // Collect all graded modules for Top / Watch lists
     const gradedModules: Array<{
@@ -273,7 +323,7 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
 
                 <div className="flex flex-wrap items-center gap-2">
                     <Button asChild>
-                        <Link href="/grades">
+                        <Link href={activeSemesterEditHref}>
                             <FileText className="mr-2 h-4 w-4" />
                             Saisir mes notes
                         </Link>
@@ -286,6 +336,14 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
                     </Button>
                 </div>
             </div>
+
+            {/* Past-year suggestion card for returning EFREI students with only 1 path */}
+            {shouldShowPastYearHint && studentEntryYear !== null && (
+                <PastYearHintCard
+                    entryYear={studentEntryYear}
+                    currentAcademicYear={currentAcademicYear}
+                />
+            )}
 
             {/* Reliability / Newly Published Grades Callout */}
             {reliability && (
@@ -327,7 +385,7 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
                                         <TrendingDown className="h-3 w-3" />
                                     )}
                                     {deltaFromPromo >= 0 ? "+" : ""}
-                                    {deltaFromPromo.toFixed(2)} vs promo ({promoAverage?.toFixed(2)})
+                                    {deltaFromPromo.toFixed(2)} vs {primaryComparisonLabel} ({promoAverage?.toFixed(2)})
                                 </span>
                             ) : currentAverage !== null ? (
                                 <Badge variant={currentAverage >= 10 ? "secondary" : "destructive"} className="text-[11px]">
@@ -451,7 +509,7 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
                                 </CardDescription>
                             </div>
                             <Button variant="ghost" size="sm" asChild>
-                                <Link href="/grades">
+                                <Link href={activeSemesterEditHref}>
                                     Modifier
                                     <ArrowRight className="ml-1 h-4 w-4" />
                                 </Link>
@@ -478,7 +536,7 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
                                     return (
                                         <Link
                                             key={ue.id}
-                                            href="/grades"
+                                            href={activeSemesterEditHref}
                                             className="block rounded-lg border p-3.5 hover:border-primary/50 hover:bg-muted/30 transition-colors"
                                         >
                                             <div className="flex items-start justify-between gap-3">
@@ -497,7 +555,7 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
                                                             {ueFilledGrades}/{ueTotalGrades} notes
                                                         </span>
                                                         {uePromoAvg !== null && (
-                                                            <span>Promo : {uePromoAvg.toFixed(2)}/20</span>
+                                                            <span>{ueStatsSourceLabel} : {uePromoAvg.toFixed(2)}/20</span>
                                                         )}
                                                         {ueStat?.userRank && ueStat.userRank > 0 && (
                                                             <span>
@@ -815,7 +873,7 @@ function DashboardReliabilityCallout({
                 </div>
 
                 <Button size="sm" variant={isIncomplete ? "default" : "outline"} asChild className="shrink-0">
-                    <Link href="/grades">
+                    <Link href={`/grades?semester=${encodeURIComponent(activeSemesterId)}&edit=1`}>
                         Compléter
                         <ArrowRight className="ml-1.5 h-4 w-4" />
                     </Link>

@@ -184,7 +184,7 @@ export function calculateECTSObtained(ues: UE[]): number {
 export function isSemesterComplete(ues: UE[]): boolean {
     for (const ue of ues) {
         for (const moduleItem of ue.modules) {
-            if (moduleItem.grades.some(g => g.grade === null)) {
+            if (moduleItem.grades.some(g => resolveGradeEntryValue(g) === null)) {
                 return false;
             }
         }
@@ -410,10 +410,10 @@ export function getGradeTypeLabel(type: string): string {
         TP: "Travaux Pratiques",
         TD: "Travaux Dirigés",
         PRJ: "Projet",
-        DE: "Devoir à la Maison",
+        DE: "Devoir Écrit",
         CC: "Contrôle Continu",
-        CO: "Contrôle",
-        CE: "Contrôle Final",
+        CO: "Contrôle Oral",
+        CE: "Contrôle Écrit",
         TOEIC: "TOEIC",
         AUTRE: "Autre"
     };

@@ -94,15 +94,17 @@ function StatsGraph({graphData, type}: StatsGraphProps) {
 
     const plotData = constructDataPlot(data, graphData.userAverage, graphData.xAxis);
 
-    // Latest user average to show as a reference line label
-    const latestUserAvg = [...(graphData.userAverage.data)].reverse().find(v => v != null);
+    // Latest user average to show as a reference line label (ignore null/non-finite points)
+    const latestUserAvg = [...(graphData.userAverage.data)]
+        .reverse()
+        .find((v): v is number => typeof v === "number" && Number.isFinite(v));
 
-    // Compute dynamic Y domain: 5% padding around [min, max] of all values, clamped to [0, 20]
+    // Compute dynamic Y domain: ignore null/NaN points, 5% padding around [min, max], clamped to [0, 20]
     const allValues: number[] = plotData.flatMap(point =>
         Object.entries(point)
             .filter(([k]) => k !== "name")
             .map(([, v]) => v)
-            .filter((v): v is number => typeof v === "number")
+            .filter((v): v is number => typeof v === "number" && Number.isFinite(v))
     );
     const dataMin = allValues.length ? Math.min(...allValues) : 0;
     const dataMax = allValues.length ? Math.max(...allValues) : 20;

@@ -11,20 +11,52 @@ interface StatsCardProps {
 }
 function StatsLeaderboard({stats, currentUserId, semester, academicYear}: StatsCardProps) {
     if (!stats || !stats.studentRank || !stats.userAverage || !stats.groupAverage) {
-        return <SkeletonLeaderboardStats />;
+        return (
+            <Card>
+                <CardContent className="p-6 text-center text-sm text-muted-foreground">
+                    Aucun classement disponible pour ce niveau pour le moment.
+                </CardContent>
+            </Card>
+        );
     }
+
+    const hasGroupRankings = Boolean(stats.groupRankings && stats.groupRankings.length > 0);
+    const hasStudentRankings = Boolean(stats.studentRankings && stats.studentRankings.length > 0);
+
+    if (!hasGroupRankings && !hasStudentRankings) {
+        return (
+            <Card>
+                <CardContent className="p-6 text-center text-sm text-muted-foreground">
+                    Aucun classement disponible pour ce niveau pour le moment.
+                </CardContent>
+            </Card>
+        );
+    }
+
+    const currentUserSummary =
+        stats.studentRank.current > 0
+            ? {
+                  rank: stats.studentRank.current,
+                  rankDelta: stats.studentRank.raw,
+                  average: stats.userAverage.current,
+                  averageDelta: stats.userAverage.raw,
+                  group: stats.groupName || undefined,
+              }
+            : null;
+
     return (
-        <div className={"w-full grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4"}>
+        <div className={`w-full grid grid-cols-1 ${hasGroupRankings && hasStudentRankings ? "md:grid-cols-2" : ""} gap-3 md:gap-4`}>
             {/* Leaderboard per Group */}
-            {stats.groupRankings && stats.groupRankings.length > 0 && (
+            {hasGroupRankings && (
                 <Leaderboard data={stats.groupRankings}/>
             )}
             {/*Leaderboard per users*/}
-            {stats.studentRankings && stats.studentRankings.length > 0 && (
+            {hasStudentRankings && (
                 <Leaderboard
                     data={stats.studentRankings}
                     isUser={true}
                     currentUserId={currentUserId}
+                    currentUserSummary={currentUserSummary}
                     semester={semester}
                     academicYear={academicYear}
                 />

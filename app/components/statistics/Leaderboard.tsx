@@ -1,6 +1,7 @@
 "use client";
 
 import {useState} from "react";
+import Link from "next/link";
 import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/components/ui/table";
 import {Badge} from "@/components/ui/badge";
@@ -17,6 +18,7 @@ import {
 import {Flag, Loader2} from "lucide-react";
 import {Rank} from "@lib/stats/types";
 import {TrendIndicator} from "@components/statistics/ComparisonIndicator";
+import {toast} from "@components/ui/ToastProvider";
 
 
 const rankStyles: Record<number, string> = {
@@ -25,16 +27,25 @@ const rankStyles: Record<number, string> = {
     3: "bg-gradient-to-r from-amber-600 to-amber-700 text-white shadow-[0_0_16px_rgba(180,83,9,0.4)]",
 }
 
+export interface LeaderboardCurrentUserSummary {
+    rank: number;
+    rankDelta?: number;
+    average: number;
+    averageDelta?: number;
+    group?: string;
+}
+
 interface LeaderboardProps {
     data: Rank[];
     isUser?: boolean;
     currentUserId?: string;
+    currentUserSummary?: LeaderboardCurrentUserSummary | null;
     semester?: number;
     academicYear?: string;
 }
 
 // Leaderboard show group rankings
-export function Leaderboard({data, isUser = false, currentUserId, semester, academicYear}: LeaderboardProps) {
+export function Leaderboard({data, isUser = false, currentUserId, currentUserSummary, semester, academicYear}: LeaderboardProps) {
     const [reportingUser, setReportingUser] = useState<{ userId: string; displayName: string; average: number } | null>(null);
     const [reason, setReason] = useState("Notes incohérentes ou suspectes");
     const [submitting, setSubmitting] = useState(false);
@@ -60,6 +71,7 @@ export function Leaderboard({data, isUser = false, currentUserId, semester, acad
             if (res.ok && json.success) {
                 setReportedIds((prev) => ({...prev, [reportingUser.userId]: true}));
                 setReportingUser(null);
+                toast.success("Signalement envoyé. Il sera examiné par un administrateur.");
             } else {
                 setFeedback(json.error || "Erreur lors du signalement");
             }
@@ -92,26 +104,31 @@ export function Leaderboard({data, isUser = false, currentUserId, semester, acad
                             {data.map((item) => {
                                 const name = item.name.split("/-/")[0];
                                 const group = item.name.split("/-/")[1] || "N/A";
+                                const isCurrentUser = isUser && Boolean(currentUserId) && item.userId === currentUserId;
                                 const shouldBlur = isUser && name === "John Doe";
                                 const canReport =
                                     isUser &&
                                     Boolean(item.userId) &&
                                     Boolean(semester) &&
                                     Boolean(academicYear) &&
-                                    item.userId !== currentUserId;
+                                    !isCurrentUser;
                                 const alreadyReported = item.userId ? Boolean(reportedIds[item.userId]) : false;
 
                                 return (
                                     <TableRow
                                         key={`${item.rank.current}-${item.userId ?? item.name}`}
-                                        className="transition-colors hover:bg-muted/40"
+                                        className={`transition-colors ${
+                                            isCurrentUser
+                                                ? "bg-primary/10 hover:bg-primary/15 border-l-2 border-l-primary"
+                                                : "hover:bg-muted/40"
+                                        }`}
                                     >
                                         {/* Rank */}
                                         <TableCell>
                                             <div
                                                 className={`
                         flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold
-                        ${rankStyles[item.rank.current] ?? "bg-muted text-muted-foreground"}
+                        ${rankStyles[item.rank.current] ?? (isCurrentUser ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}
                       `}
                                             >
                                                 {item.rank.current}
@@ -120,16 +137,30 @@ export function Leaderboard({data, isUser = false, currentUserId, semester, acad
 
                                         {/* Name */}
                                         <TableCell className="font-medium">
-                                            <div className="flex items-center gap-2">
-                                                {
-                                                    shouldBlur ? (
-                                                        <a href={"/settings"} className={shouldBlur ? "blur-xs select-none cursor-help" : ""} title={shouldBlur ? "Vous pouvez afficher votre nom dans les paramètres" : ""}>
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                {shouldBlur ? (
+                                                    isCurrentUser ? (
+                                                        <Link
+                                                            href="/settings"
+                                                            className="blur-xs select-none cursor-help hover:blur-none transition-all"
+                                                            title="Vous pouvez afficher votre nom dans les paramètres"
+                                                        >
                                                             {name}
-                                                        </a>
+                                                        </Link>
                                                     ) : (
-                                                        <span>{name}</span>
+                                                        <span className="blur-xs select-none">
+                                                            {name}
+                                                        </span>
                                                     )
-                                                }
+                                                ) : (
+                                                    <span>{name}</span>
+                                                )}
+
+                                                {isCurrentUser && (
+                                                    <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                                                        Toi
+                                                    </Badge>
+                                                )}
 
                                                 {
                                                     isUser && (
@@ -174,6 +205,45 @@ export function Leaderboard({data, isUser = false, currentUserId, semester, acad
                                     </TableRow>
                                 )
                             })}
+
+                            {/* Pinned summary row when current user is ranked outside Top 10 */}
+                            {isUser &&
+                                currentUserSummary &&
+                                currentUserSummary.rank > 0 &&
+                                !data.some((item) => currentUserId && item.userId === currentUserId) && (
+                                    <TableRow className="border-t-2 border-primary/30 bg-primary/10 hover:bg-primary/15">
+                                        <TableCell>
+                                            <div className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold bg-primary text-primary-foreground">
+                                                #{currentUserSummary.rank}
+                                            </div>
+                                        </TableCell>
+                                        <TableCell className="font-medium">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="font-semibold">
+                                                    Toi (#{currentUserSummary.rank})
+                                                </span>
+                                                {currentUserSummary.group && (
+                                                    <Badge variant="secondary" className="text-xs">
+                                                        {currentUserSummary.group}
+                                                    </Badge>
+                                                )}
+                                                {currentUserSummary.rankDelta !== undefined && currentUserSummary.rankDelta !== 0 && (
+                                                    <TrendIndicator value={currentUserSummary.rankDelta}/>
+                                                )}
+                                            </div>
+                                        </TableCell>
+                                        <TableCell className="text-right font-mono text-sm">
+                                            <div className="inline-flex items-center justify-end gap-1.5">
+                                                <span className="font-semibold">
+                                                    {currentUserSummary.average.toFixed(2)}
+                                                </span>
+                                                {currentUserSummary.averageDelta !== undefined && currentUserSummary.averageDelta !== 0 && (
+                                                    <TrendIndicator value={currentUserSummary.averageDelta}/>
+                                                )}
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                )}
                         </TableBody>
                     </Table>
                 </CardContent>
