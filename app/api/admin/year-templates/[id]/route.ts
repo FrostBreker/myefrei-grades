@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getYearTemplateById } from "@lib/grades/yearTemplateService";
-import {requestAuthCheck} from "@lib/api/request_check";
+import {requireAuth} from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
 interface RouteParams {
@@ -13,8 +13,8 @@ interface RouteParams {
 export async function GET(request: Request, { params }: RouteParams) {
     return instrumentApiRoute('admin/year-templates/[id]/GET', async () => {
         try {
-            const isAuthorized = await requestAuthCheck();
-            if (!isAuthorized) return;
+            const { errorResponse } = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             const { id } = await params;
 

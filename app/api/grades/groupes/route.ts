@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
-import {requestAuthCheck} from "@lib/api/request_check";
+import {requireAuth} from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
 /**
@@ -9,8 +9,8 @@ import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 export async function GET(request: Request) {
     return instrumentApiRoute('grades/groupes/GET', async () => {
         try {
-            const isAuthorized = await requestAuthCheck();
-            if (!isAuthorized) return;
+            const { errorResponse } = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             const { searchParams } = new URL(request.url);
             const cursus = searchParams.get('cursus');

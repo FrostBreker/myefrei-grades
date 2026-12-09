@@ -1,9 +1,9 @@
-import {NextResponse} from "next/server";
+import {after, NextResponse} from "next/server";
 import {getUserSemesters, getSemesterById, updateSemesterGrades, updateSemesterBranch} from "@lib/grades/semesterService";
 import clientPromise from "@lib/mongodb";
 import {UE, UserSemester} from "@lib/grades/types";
 import {isSemesterLocked} from "@lib/grades/utils";
-import {requestAuthCheck} from "@lib/api/request_check";
+import {requireAuth} from "@lib/api/request_check";
 import {instrumentApiRoute, noticeError, startBackgroundTransaction, addCustomAttributes} from "@lib/newrelic";
 import {ConstructGlobalStatisticsDocument, UpdateLastGlobalStatistics} from "@lib/stats/global_statistics";
 import {FetchStatisticsOPTS} from "@lib/types";
@@ -12,8 +12,8 @@ export async function GET(request: Request) {
     return instrumentApiRoute('grades/semesters/GET', async () => {
         try {
             // Check authentication
-            const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            const {session, errorResponse} = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             // Check if requesting a specific semester
             const {searchParams} = new URL(request.url);
@@ -80,8 +80,8 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
     return instrumentApiRoute('grades/semesters/PUT', async () => {
         try {
-            const session = await requestAuthCheck();
-            if (!session || !session?.user) return;
+            const {session, errorResponse} = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             const {semesterId, ues, branch} = await request.json();
 
@@ -128,28 +128,55 @@ export async function PUT(request: Request) {
                 );
             }
 
-            if (ues) {
-                // Update grades
+            if (ues !== undefined) {
+                if (!Array.isArray(ues)) {
+                    return NextResponse.json(
+                        {error: "Format des UEs invalide"},
+                        {status: 400}
+                    );
+                }
+
+                // Update grades (server merges only grade values onto canonical template/semester structure)
                 const updatedSemester = await updateSemesterGrades(semesterId, ues as UE[]);
 
-                // /!\ WILL NOT BE AWAITED TO NOT DELAY RESPONSE
-                /* NOT AWAITED */
-                updateSemesterGlobalStats(existingSemester, existingSemester.filiere, false); // Update global stats after grades update for filiere
-                updateSemesterGlobalStats(existingSemester, existingSemester.cursus, true); // Update global stats after grades update for cursus
-                // END OF NOT AWAITED /!\
+                if (!updatedSemester) {
+                    return NextResponse.json(
+                        {error: "Semestre non trouvé"},
+                        {status: 404}
+                    );
+                }
+
+                after(async () => {
+                    await Promise.allSettled([
+                        updateSemesterGlobalStats(existingSemester, existingSemester.filiere, false),
+                        updateSemesterGlobalStats(existingSemester, existingSemester.cursus, true),
+                    ]);
+                });
 
                 return NextResponse.json({
                     success: true,
                     semester: updatedSemester
                 });
-            } else if (branch) {
-                const updatedSemester = await updateSemesterBranch(semesterId, branch as string);
+            } else if (branch !== undefined) {
+                if (typeof branch !== "string") {
+                    return NextResponse.json(
+                        {error: "Branche invalide"},
+                        {status: 400}
+                    );
+                }
+
+                const updatedSemester = await updateSemesterBranch(semesterId, branch);
 
                 return NextResponse.json({
                     success: true,
                     semester: updatedSemester
                 });
             }
+
+            return NextResponse.json(
+                {error: "Paramètres manquants"},
+                {status: 400}
+            );
 
 
         } catch (error) {

@@ -97,14 +97,36 @@ export async function POST(request: NextRequest) {
                 }, { status: 400 });
             }
 
-            // Code is correct - update user
+            // Resolve email to verify (prefer pendingEmailEfrei, fall back to legacy emailEfrei)
+            const emailToVerify: string | undefined = user.pendingEmailEfrei || user.emailEfrei;
+
+            if (emailToVerify) {
+                const alreadyVerifiedByOther = await db.collection('users').findOne({
+                    emailEfrei: emailToVerify,
+                    emailVerified: true,
+                    _id: { $ne: user._id }
+                });
+                if (alreadyVerifiedByOther) {
+                    return NextResponse.json({
+                        error: "Cette adresse email EFREI est déjà vérifiée par un autre compte"
+                    }, { status: 409 });
+                }
+            }
+
+            // Code is correct - promote pendingEmailEfrei to emailEfrei and mark verified
+            const setFields: Record<string, unknown> = {
+                emailVerified: true
+            };
+            if (emailToVerify) {
+                setFields.emailEfrei = emailToVerify;
+            }
+
             await db.collection('users').updateOne(
                 { _id: user._id },
                 {
-                    $set: {
-                        emailVerified: true
-                    },
+                    $set: setFields,
                     $unset: {
+                        pendingEmailEfrei: "",
                         verificationCode: "",
                         verificationCodeExpiry: "",
                         lastVerificationSent: "",

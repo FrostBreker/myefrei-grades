@@ -5,8 +5,8 @@ import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 import { sendVerificationEmail, generateVerificationCode, EmailRateLimitError } from "@lib/email/resend";
 import { isEmailServiceRateLimited } from "@lib/email/emailServiceState";
 
-// Regex pour valider les emails EFREI (quelquechose.quelquechose@efrei.net)
-const efreiEmailRegex = /^[^.\s@]+\.[^.\s@]+@efrei\.net$/i;
+// Regex pour valider les emails EFREI (autorise les prénoms/noms composés avec plusieurs points)
+const efreiEmailRegex = /^[^.\s@]+(?:\.[^.\s@]+)+@efrei\.net$/i;
 
 // POST - Send verification code to user's EFREI email
 export async function POST(request: NextRequest) {
@@ -56,9 +56,10 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ error: "Ton email est déjà vérifié" }, { status: 400 });
             }
 
-            // Check if this EFREI email is already used by another user
+            // Check if this EFREI email is already verified by another user (prevent squatting by unverified accounts)
             const existingUserWithEmail = await db.collection('users').findOne({
                 emailEfrei: trimmedEmail,
+                emailVerified: true,
                 _id: { $ne: user._id }
             });
 
@@ -86,12 +87,12 @@ export async function POST(request: NextRequest) {
             const verificationCode = generateVerificationCode();
             const codeExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
 
-            // Update user with code and email
+            // Store pending EFREI email until verified so unverified attempts cannot squat an address
             await db.collection('users').updateOne(
                 { _id: user._id },
                 {
                     $set: {
-                        emailEfrei: trimmedEmail,
+                        pendingEmailEfrei: trimmedEmail,
                         verificationCode: verificationCode,
                         verificationCodeExpiry: codeExpiry,
                         lastVerificationSent: new Date()

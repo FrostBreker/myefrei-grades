@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@api/auth/[...nextauth]/route";
 import clientPromise from "@lib/mongodb";
+import { requireAuth } from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
 /**
@@ -11,13 +10,8 @@ import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 export async function GET(request: Request) {
     return instrumentApiRoute('grades/academic-years/GET', async () => {
         try {
-            const session = await getServerSession(authOptions);
-            if (!session || !session.user?.email) {
-                return NextResponse.json(
-                    { error: "Non autorisé" },
-                    { status: 401 }
-                );
-            }
+            const { errorResponse } = await requireAuth();
+            if (errorResponse) return errorResponse;
 
             const { searchParams } = new URL(request.url);
             const cursus = searchParams.get('cursus');

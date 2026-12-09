@@ -4,6 +4,7 @@ import {
     UserSemesterDB,
     UserSemester,
     UE,
+    SubGradeEntry,
     AcademicYearTemplateDB
 } from "./types";
 import {
@@ -58,8 +59,56 @@ export async function getSemesterById(semesterId: string): Promise<UserSemester 
     };
 }
 
+const MAX_SUB_GRADES_PER_ENTRY = 50;
+
+function clampGradeValue(value: unknown, maxGrade: number): number | null {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
+    const upperBound = Number.isFinite(maxGrade) && maxGrade > 0 ? maxGrade : 20;
+    return Math.min(Math.max(value, 0), upperBound);
+}
+
+function sanitizeSubGrades(
+    incomingSubGrades: unknown,
+    parentMaxGrade: number
+): SubGradeEntry[] | undefined {
+    if (!Array.isArray(incomingSubGrades) || incomingSubGrades.length === 0) {
+        return undefined;
+    }
+
+    const fallbackMaxGrade = Number.isFinite(parentMaxGrade) && parentMaxGrade > 0 ? parentMaxGrade : 20;
+
+    return incomingSubGrades
+        .slice(0, MAX_SUB_GRADES_PER_ENTRY)
+        .filter((sg): sg is Record<string, unknown> => Boolean(sg) && typeof sg === "object")
+        .map((sg, idx) => {
+            const rawMax = typeof sg.maxGrade === "number" && Number.isFinite(sg.maxGrade) && sg.maxGrade > 0
+                ? Math.min(sg.maxGrade, 1000)
+                : fallbackMaxGrade;
+            const rawCoef = typeof sg.coefficient === "number" && Number.isFinite(sg.coefficient) && sg.coefficient > 0
+                ? Math.min(sg.coefficient, 100)
+                : 1;
+            const id = typeof sg.id === "string" && sg.id.trim().length > 0
+                ? sg.id.trim().slice(0, 100)
+                : `sub_${idx}`;
+            const name = typeof sg.name === "string"
+                ? sg.name.trim().slice(0, 100)
+                : `Note ${idx + 1}`;
+
+            return {
+                id,
+                name,
+                grade: clampGradeValue(sg.grade, rawMax),
+                maxGrade: rawMax,
+                coefficient: rawCoef,
+            };
+        });
+}
+
 /**
- * Update grades in a semester (updates entire UE structure)
+ * Update grades in a semester.
+ * Merges ONLY user grade values (grade, subGrades) onto the canonical semester/template structure
+ * so clients cannot alter coefficients, ECTS, or maxGrade.
  */
 export async function updateSemesterGrades(
     semesterId: string,
@@ -68,12 +117,101 @@ export async function updateSemesterGrades(
     const client = await clientPromise;
     const db = client.db();
 
+    const existingSemester = await db.collection<UserSemesterDB>(SEMESTER_COLLECTION)
+        .findOne({ _id: new ObjectId(semesterId) });
+
+    if (!existingSemester) return null;
+
+    // Resolve canonical structure from the template if present, otherwise fall back to stored semester UEs
+    let canonicalUes: UE[] = existingSemester.ues;
+    if (existingSemester.templateId) {
+        const templateObjectId = existingSemester.templateId instanceof ObjectId
+            ? existingSemester.templateId
+            : ObjectId.isValid(String(existingSemester.templateId))
+                ? new ObjectId(String(existingSemester.templateId))
+                : null;
+
+        if (templateObjectId) {
+            const template = await db.collection<AcademicYearTemplateDB>(YEAR_TEMPLATE_COLLECTION)
+                .findOne({ _id: templateObjectId });
+            const templateSemester = template?.semesters.find(
+                (s) => s.semester === existingSemester.semester
+            );
+            if (templateSemester && Array.isArray(templateSemester.ues) && templateSemester.ues.length > 0) {
+                canonicalUes = templateSemester.ues;
+            }
+        }
+    }
+
+    const incomingUes = Array.isArray(ues) ? ues : [];
+
+    // Merge ONLY grade values and subGrades from incoming payload onto canonical structure
+    const mergedUes: UE[] = canonicalUes.map((baseUE) => {
+        const incomingUE = incomingUes.find(
+            (u) => u && (u.id === baseUE.id || (baseUE.code && u.code === baseUE.code))
+        );
+        const incomingModules = Array.isArray(incomingUE?.modules) ? incomingUE.modules : [];
+
+        return {
+            ...baseUE,
+            modules: baseUE.modules.map((baseModule) => {
+                const incomingModule = incomingModules.find(
+                    (m) => m && (m.id === baseModule.id || (baseModule.code && m.code === baseModule.code))
+                );
+                const incomingGrades = Array.isArray(incomingModule?.grades) ? incomingModule.grades : [];
+
+                return {
+                    ...baseModule,
+                    grades: baseModule.grades.map((baseGrade) => {
+                        const incomingGrade = incomingGrades.find(
+                            (g) => g && (
+                                g.id === baseGrade.id ||
+                                (g.type === baseGrade.type && g.name === baseGrade.name)
+                            )
+                        );
+
+                        const sanitizedSubGrades = sanitizeSubGrades(
+                            incomingGrade?.subGrades,
+                            baseGrade.maxGrade
+                        );
+
+                        if (sanitizedSubGrades && sanitizedSubGrades.length > 0) {
+                            return {
+                                id: baseGrade.id,
+                                type: baseGrade.type,
+                                name: baseGrade.name,
+                                coefficient: baseGrade.coefficient,
+                                maxGrade: baseGrade.maxGrade,
+                                ...(baseGrade.date ? { date: baseGrade.date } : {}),
+                                grade: null,
+                                subGrades: sanitizedSubGrades,
+                            };
+                        }
+
+                        return {
+                            id: baseGrade.id,
+                            type: baseGrade.type,
+                            name: baseGrade.name,
+                            coefficient: baseGrade.coefficient,
+                            maxGrade: baseGrade.maxGrade,
+                            ...(baseGrade.date ? { date: baseGrade.date } : {}),
+                            grade: clampGradeValue(incomingGrade?.grade, baseGrade.maxGrade),
+                        };
+                    }),
+                    average: null,
+                };
+            }),
+            average: null,
+        };
+    });
+
     // Ensure composed sub-grades are synced to their parent GradeEntry and averages recalculated
-    const normalizedUes = normalizeUEsWithSubGrades(ues);
+    const normalizedUes = normalizeUEsWithSubGrades(mergedUes);
 
     // Calculate new average and ECTS
     const { average } = calculateSemesterAverage(normalizedUes);
     const ectsObtained = calculateECTSObtained(normalizedUes);
+    const totalECTS = normalizedUes.reduce((sum, ue) => sum + ue.ects, 0);
 
     const result = await db.collection<UserSemesterDB>(SEMESTER_COLLECTION)
         .findOneAndUpdate(
@@ -81,6 +219,7 @@ export async function updateSemesterGrades(
             {
                 $set: {
                     ues: normalizedUes,
+                    totalECTS,
                     average,
                     ectsObtained,
                     updatedAt: new Date()

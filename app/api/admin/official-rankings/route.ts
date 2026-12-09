@@ -6,7 +6,7 @@ import {
     upsertOfficialRankingCohort
 } from "@lib/grades/officialRankingService";
 import { Cursus, Filiere, OfficialRankingEntry } from "@lib/grades/types";
-import { requestAdminCheck } from "@lib/api/request_check";
+import { requireAdmin } from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
 /**
@@ -15,8 +15,8 @@ import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 export async function GET() {
     return instrumentApiRoute("admin/official-rankings/GET", async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const { errorResponse } = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const cohorts = await listOfficialRankingCohortsSummary();
 
@@ -38,8 +38,8 @@ export async function GET() {
 export async function POST(request: Request) {
     return instrumentApiRoute("admin/official-rankings/POST", async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const { errorResponse } = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const { cursus, filiere, academicYear, label, source, rawData, entries } = await request.json();
 
@@ -100,8 +100,8 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
     return instrumentApiRoute("admin/official-rankings/DELETE", async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const { errorResponse } = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const { searchParams } = new URL(request.url);
             const id = searchParams.get("id");

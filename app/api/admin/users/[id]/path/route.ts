@@ -3,7 +3,7 @@ import clientPromise from "@lib/mongodb";
 import {Db, ObjectId} from "mongodb";
 import {AcademicPath, Cursus, Filiere, Groupe, AcademicYearTemplateDB, UserSemesterDB, UE, Module, GradeEntry, Branch} from "@lib/grades/types";
 import {getCurrentAcademicYear} from "@lib/grades/utils";
-import {requestAdminCheck} from "@lib/api/request_check";
+import {requireAdmin} from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError, recordCustomEvent } from "@lib/newrelic";
 
 const PROFILE_COLLECTION = "academicProfiles";
@@ -16,8 +16,8 @@ const SEMESTER_COLLECTION = "userSemesters";
 export async function PUT(request: NextRequest, {params}: { params: Promise<{ id: string }> }) {
     return instrumentApiRoute('admin/users/[id]/path/PUT', async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const {errorResponse} = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const {id: userId} = await params;
             const {cursus, filiere, groupe, branch, academicYear} = await request.json();
@@ -123,8 +123,8 @@ export async function PUT(request: NextRequest, {params}: { params: Promise<{ id
 export async function GET(request: NextRequest, {params}: { params: Promise<{ id: string }> }) {
     return instrumentApiRoute('admin/users/[id]/path/GET', async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) return;
+            const {errorResponse} = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
             const {id: userId} = await params;
 

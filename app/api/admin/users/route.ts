@@ -1,21 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
 import { ObjectId } from "mongodb";
-import {requestAdminCheck} from "@lib/api/request_check";
+import { requireAdmin } from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
+
+function escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 export async function GET(request: NextRequest) {
     return instrumentApiRoute('admin/users/GET', async () => {
         try {
-            const isAuthorized = await requestAdminCheck();
-            if (!isAuthorized) {
-                return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
-            }
+            const { errorResponse } = await requireAdmin();
+            if (errorResponse) return errorResponse;
 
         const { searchParams } = new URL(request.url);
-        const search = searchParams.get("search") || "";
-        const page = parseInt(searchParams.get("page") || "1");
-        const limit = parseInt(searchParams.get("limit") || "20");
+        const search = (searchParams.get("search") || "").trim();
+        const rawPage = Number.parseInt(searchParams.get("page") || "1", 10);
+        const rawLimit = Number.parseInt(searchParams.get("limit") || "20", 10);
+        const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+        const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 20;
         const skip = (page - 1) * limit;
 
         const client = await clientPromise;
@@ -24,7 +28,7 @@ export async function GET(request: NextRequest) {
         // Construire la requête de recherche
         let query = {};
         if (search) {
-            const searchRegex = { $regex: search, $options: "i" };
+            const searchRegex = { $regex: escapeRegex(search), $options: "i" };
             query = {
                 $or: [
                     { firstName: searchRegex },
@@ -62,13 +66,18 @@ export async function GET(request: NextRequest) {
         const formattedUsers = users.map(user => {
             const academicProfile = profilesMap.get(user._id.toString());
 
-            // Récupérer le parcours le plus récent
+            // Récupérer le parcours actif (ou le plus récent en fallback)
             let currentPath = null;
             if (academicProfile && academicProfile.paths && academicProfile.paths.length > 0) {
-                const sortedPaths = [...academicProfile.paths].sort((a: { academicYear: string }, b: { academicYear: string }) =>
-                    b.academicYear.localeCompare(a.academicYear)
-                );
-                currentPath = sortedPaths[0];
+                const activePath = academicProfile.paths.find((p: { isActive?: boolean }) => p.isActive);
+                if (activePath) {
+                    currentPath = activePath;
+                } else {
+                    const sortedPaths = [...academicProfile.paths].sort((a: { academicYear: string }, b: { academicYear: string }) =>
+                        b.academicYear.localeCompare(a.academicYear)
+                    );
+                    currentPath = sortedPaths[0];
+                }
             }
 
             return {
