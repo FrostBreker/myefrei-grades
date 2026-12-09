@@ -1,6 +1,6 @@
 "use client";
 
-import {useState, useEffect, useRef} from "react";
+import {useState, useEffect, useMemo, useRef} from "react";
 import {useRouter} from "next/navigation";
 import {
     Card,
@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import {Label} from "@/components/ui/label";
 import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
+import {toast} from "@components/ui/ToastProvider";
 import {
     GraduationCap,
     Loader2,
@@ -28,12 +29,26 @@ import {
     Users,
     Calendar,
     Sparkles,
-    ArrowRight
+    ArrowRight,
+    Check,
+    History,
+    Layers
 } from "lucide-react";
-import {Cursus, Filiere, Groupe} from "@lib/grades/types";
-import {isAcademicYearLocked} from "@lib/grades/utils";
+import {AcademicYearTemplate, Cursus, Filiere, Groupe} from "@lib/grades/types";
+import {getCurrentAcademicYear, isAcademicYearLocked} from "@lib/grades/utils";
 
-// Helper functions to get display labels
+const FILIERE_ORDER = ["P1", "P2", "I1", "I2", "I3", "B1", "B2", "B3", "L1", "L2", "L3", "M1", "M2"];
+
+const sortFilieres = (list: string[]) =>
+    [...list].sort((a, b) => {
+        const ia = FILIERE_ORDER.indexOf(a.toUpperCase());
+        const ib = FILIERE_ORDER.indexOf(b.toUpperCase());
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a.localeCompare(b);
+    });
+
 const getCursusLabel = (cursus: string) => {
     const labels: Record<string, { label: string; description: string; icon: string }> = {
         PGE: {
@@ -73,22 +88,15 @@ export default function SetupPage() {
     const router = useRouter();
     const [loading, setLoading] = useState(false);
     const [checkingProfile, setCheckingProfile] = useState(true);
+    const [loadingCatalog, setLoadingCatalog] = useState(true);
     const initialLoadRef = useRef(false);
 
-    // User info for display
+    // User info
     const [userName, setUserName] = useState("");
+    const [studentNumber, setStudentNumber] = useState("");
 
-    // Available options from DB
-    const [availableCursus, setAvailableCursus] = useState<string[]>([]);
-    const [availableFilieres, setAvailableFilieres] = useState<string[]>([]);
-    const [availableGroupes, setAvailableGroupes] = useState<string[]>([]);
-    const [availableYears, setAvailableYears] = useState<string[]>([]);
-    const [availableBranches, setAvailableBranches] = useState<string[]>([]);
-
-    // Loading states
-    const [loadingFilieres, setLoadingFilieres] = useState(false);
-    const [loadingGroupes, setLoadingGroupes] = useState(false);
-    const [loadingYears, setLoadingYears] = useState(false);
+    // Full catalog of open (unlocked) year templates
+    const [openTemplates, setOpenTemplates] = useState<AcademicYearTemplate[]>([]);
 
     // Selected values
     const [cursus, setCursus] = useState<Cursus | null>(null);
@@ -97,8 +105,21 @@ export default function SetupPage() {
     const [academicYear, setAcademicYear] = useState<string | null>(null);
     const [selectedBranch, setSelectedBranch] = useState<string>("");
 
-    // Steps
-    const [steps, setSteps] = useState([1, 2, 3, 4]);
+    const currentAcademicYear = useMemo(() => getCurrentAcademicYear(), []);
+    const currentAcademicStartYear = useMemo(
+        () => parseInt(currentAcademicYear.split("-")[0], 10),
+        [currentAcademicYear]
+    );
+
+    const detectedEntryYear = useMemo(() => {
+        const trimmed = studentNumber.trim();
+        if (!/^\d{8}$/.test(trimmed)) return null;
+        const year = parseInt(trimmed.slice(0, 4), 10);
+        if (Number.isNaN(year) || year < 2000 || year > new Date().getFullYear() + 1) return null;
+        return year;
+    }, [studentNumber]);
+
+    const isAncien = Boolean(detectedEntryYear && detectedEntryYear < currentAcademicStartYear);
 
     // Check if user already has an academic profile
     useEffect(() => {
@@ -123,171 +144,104 @@ export default function SetupPage() {
         checkExistingProfile();
     }, [router]);
 
-    // Initial load: user name and cursus
+    // Single initial load: user profile + full year-templates catalog
     useEffect(() => {
         if (initialLoadRef.current) return;
         initialLoadRef.current = true;
 
         const loadInitialData = async () => {
+            setLoadingCatalog(true);
             try {
-                // Load user profile
-                const profileRes = await fetch("/api/user/profile");
-                const profileData = await profileRes.json();
-                if (profileData.firstName && profileData.lastName) {
-                    setUserName(`${profileData.firstName} ${profileData.lastName}`);
+                const [profileRes, templatesRes] = await Promise.all([
+                    fetch("/api/user/profile"),
+                    fetch("/api/admin/year-templates")
+                ]);
+
+                if (profileRes.ok) {
+                    const profileData = await profileRes.json();
+                    if (profileData.firstName && profileData.lastName) {
+                        setUserName(`${profileData.firstName} ${profileData.lastName}`);
+                    }
+                    if (profileData.studentNumber) {
+                        setStudentNumber(profileData.studentNumber);
+                    }
                 }
 
-                // Load cursus
-                const cursusRes = await fetch("/api/grades/cursus");
-                const cursusData = await cursusRes.json();
-                if (cursusData.success) {
-                    setAvailableCursus(cursusData.cursus);
+                if (templatesRes.ok) {
+                    const templatesData = await templatesRes.json();
+                    if (templatesData.success && Array.isArray(templatesData.templates)) {
+                        const unlocked = (templatesData.templates as AcademicYearTemplate[]).filter(
+                            (t) => !isAcademicYearLocked(t.academicYear)
+                        );
+                        setOpenTemplates(unlocked);
+                    }
                 }
             } catch (error) {
                 console.error("Error loading initial data:", error);
+                toast.error("Erreur lors du chargement des parcours disponibles");
+            } finally {
+                setLoadingCatalog(false);
             }
         };
         loadInitialData();
     }, []);
 
-    // Load filieres when cursus changes
-    useEffect(() => {
-        let cancelled = false;
-        const loadFilieres = async () => {
-            if (!cursus) {
-                setAvailableFilieres([]);
-                return;
-            }
-            setLoadingFilieres(true);
-            try {
-                const response = await fetch(`/api/grades/filieres?cursus=${cursus}`);
-                const data = await response.json();
-                if (!cancelled && data.success) {
-                    setAvailableFilieres(data.filieres);
-                }
-            } catch (error) {
-                console.error("Error loading filieres:", error);
-            } finally {
-                if (!cancelled) {
-                    setLoadingFilieres(false);
-                }
-            }
-        };
-        void loadFilieres();
-        return () => {
-            cancelled = true;
-        };
-    }, [cursus]);
+    // Instant client-side cascading options (zero dead-ends)
+    const availableCursus = useMemo(() => {
+        const set = new Set(openTemplates.map((t) => t.cursus));
+        return Array.from(set).sort();
+    }, [openTemplates]);
 
-    // Load groupes when filiere changes
-    useEffect(() => {
-        let cancelled = false;
-        const loadGroupes = async () => {
-            if (!cursus || !filiere) {
-                setAvailableGroupes([]);
-                return;
-            }
-            setLoadingGroupes(true);
-            try {
-                const response = await fetch(`/api/grades/groupes?cursus=${cursus}&filiere=${filiere}`);
-                const data = await response.json();
-                if (!cancelled && data.success) {
-                    setAvailableGroupes(data.groupes);
-                }
-            } catch (error) {
-                console.error("Error loading groupes:", error);
-            } finally {
-                if (!cancelled) {
-                    setLoadingGroupes(false);
-                }
-            }
-        };
-        void loadGroupes();
-        return () => {
-            cancelled = true;
-        };
-    }, [cursus, filiere]);
+    const availableFilieres = useMemo(() => {
+        if (!cursus) return [];
+        const set = new Set(
+            openTemplates.filter((t) => t.cursus === cursus).map((t) => t.filiere)
+        );
+        return sortFilieres(Array.from(set));
+    }, [openTemplates, cursus]);
 
-    // Load academic years when groupe changes
-    useEffect(() => {
-        let cancelled = false;
-        const loadYears = async () => {
-            if (!cursus || !filiere || !groupe) {
-                setAvailableYears([]);
-                return;
-            }
-            setLoadingYears(true);
-            try {
-                const response = await fetch(
-                    `/api/grades/academic-years?cursus=${cursus}&filiere=${filiere}&groupe=${groupe}`
-                );
-                const data = await response.json();
-                if (!cancelled && data.success) {
-                    const unlockedYears = (data.academicYears as string[]).filter(
-                        (y) => !isAcademicYearLocked(y)
-                    );
-                    setAvailableYears(unlockedYears);
-                    // Auto-select if only one year available
-                    if (unlockedYears.length === 1) {
-                        setAcademicYear(unlockedYears[0]);
-                    }
-                }
-            } catch (error) {
-                console.error("Error loading years:", error);
-            } finally {
-                if (!cancelled) {
-                    setLoadingYears(false);
-                }
-            }
-        };
-        void loadYears();
-        return () => {
-            cancelled = true;
-        };
-    }, [cursus, filiere, groupe]);
+    const availableGroupes = useMemo(() => {
+        if (!cursus || !filiere) return [];
+        const set = new Set(
+            openTemplates
+                .filter((t) => t.cursus === cursus && t.filiere === filiere)
+                .map((t) => t.groupe)
+        );
+        return Array.from(set).sort();
+    }, [openTemplates, cursus, filiere]);
 
-    // Fetch template and branches when all selections are made
-    useEffect(() => {
-        let cancelled = false;
-        const fetchTemplate = async () => {
-            if (!cursus || !filiere || !groupe || !academicYear) {
-                setAvailableBranches([]);
-                setSelectedBranch("");
-                setSteps([1, 2, 3, 4]);
-                return;
-            }
-            try {
-                const res = await fetch(`/api/grades/year-template-by-path?cursus=${cursus}&filiere=${filiere}&groupe=${groupe}&academicYear=${academicYear}`);
-                if (cancelled) return;
-                if (!res.ok) {
-                    setAvailableBranches([]);
-                    setSelectedBranch("");
-                    return;
-                }
-                const data = await res.json();
-                if (cancelled) return;
-                if (data.success && data.template && Array.isArray(data.template.branches) && data.template.branches.length > 0) {
-                    setAvailableBranches(data.template.branches);
-                    setSelectedBranch("");
-                    setSteps([1, 2, 3, 4, 5]);
-                } else {
-                    setAvailableBranches([]);
-                    setSelectedBranch("");
-                    setSteps([1, 2, 3, 4]);
-                }
-            } catch {
-                if (!cancelled) {
-                    setAvailableBranches([]);
-                    setSelectedBranch("");
-                    setSteps([1, 2, 3, 4]);
-                }
-            }
-        };
-        void fetchTemplate();
-        return () => {
-            cancelled = true;
-        };
-    }, [cursus, filiere, groupe, academicYear]);
+    const availableYears = useMemo(() => {
+        if (!cursus || !filiere || !groupe) return [];
+        const set = new Set(
+            openTemplates
+                .filter((t) => t.cursus === cursus && t.filiere === filiere && t.groupe === groupe)
+                .map((t) => t.academicYear)
+        );
+        return Array.from(set).sort((a, b) => b.localeCompare(a));
+    }, [openTemplates, cursus, filiere, groupe]);
+
+    const selectedTemplate = useMemo(() => {
+        if (!cursus || !filiere || !groupe || !academicYear) return null;
+        return (
+            openTemplates.find(
+                (t) =>
+                    t.cursus === cursus &&
+                    t.filiere === filiere &&
+                    t.groupe === groupe &&
+                    t.academicYear === academicYear
+            ) ?? null
+        );
+    }, [openTemplates, cursus, filiere, groupe, academicYear]);
+
+    const availableBranches = useMemo(
+        () => (selectedTemplate?.branches ?? []).filter((b) => Boolean(b && b.trim())),
+        [selectedTemplate]
+    );
+
+    // Only show Classe selector when there are multiple classes to choose from
+    const requiresBranchSelection = availableBranches.length > 1;
+    const effectiveBranch =
+        availableBranches.length === 1 ? availableBranches[0] : selectedBranch;
 
     const handleCursusChange = (value: string) => {
         setCursus(value as Cursus);
@@ -295,10 +249,6 @@ export default function SetupPage() {
         setGroupe(null);
         setAcademicYear(null);
         setSelectedBranch("");
-        setAvailableFilieres([]);
-        setAvailableGroupes([]);
-        setAvailableYears([]);
-        setAvailableBranches([]);
     };
 
     const handleFiliereChange = (value: string) => {
@@ -306,21 +256,43 @@ export default function SetupPage() {
         setGroupe(null);
         setAcademicYear(null);
         setSelectedBranch("");
-        setAvailableGroupes([]);
-        setAvailableYears([]);
-        setAvailableBranches([]);
     };
 
     const handleGroupeChange = (value: string) => {
-        setGroupe(value as Groupe);
-        setAcademicYear(null);
-        setSelectedBranch("");
-        setAvailableYears([]);
-        setAvailableBranches([]);
+        const nextGroupe = value as Groupe;
+        setGroupe(nextGroupe);
+
+        // Auto-select academic year if only 1 open year exists for this combination
+        const matchingTemplates = openTemplates.filter(
+            (t) => t.cursus === cursus && t.filiere === filiere && t.groupe === nextGroupe
+        );
+        const years = Array.from(new Set(matchingTemplates.map((t) => t.academicYear))).sort((a, b) =>
+            b.localeCompare(a)
+        );
+
+        if (years.length === 1) {
+            const onlyYear = years[0];
+            setAcademicYear(onlyYear);
+            const tpl = matchingTemplates.find((t) => t.academicYear === onlyYear);
+            const branches = (tpl?.branches ?? []).filter((b) => Boolean(b && b.trim()));
+            setSelectedBranch(branches.length === 1 ? branches[0] : "");
+        } else {
+            setAcademicYear(null);
+            setSelectedBranch("");
+        }
     };
 
     const handleYearChange = (value: string) => {
         setAcademicYear(value);
+        const tpl = openTemplates.find(
+            (t) =>
+                t.cursus === cursus &&
+                t.filiere === filiere &&
+                t.groupe === groupe &&
+                t.academicYear === value
+        );
+        const branches = (tpl?.branches ?? []).filter((b) => Boolean(b && b.trim()));
+        setSelectedBranch(branches.length === 1 ? branches[0] : "");
     };
 
     const handleBranchChange = (value: string) => {
@@ -329,36 +301,52 @@ export default function SetupPage() {
 
     const handleSubmit = async () => {
         if (!cursus || !filiere || !groupe || !academicYear) return;
-        if (availableBranches.length > 0 && !selectedBranch) return;
+        if (requiresBranchSelection && !effectiveBranch) return;
         setLoading(true);
         try {
             const response = await fetch("/api/grades/setup-profile", {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({cursus, filiere, groupe, academicYear, branch: selectedBranch || undefined})
+                body: JSON.stringify({
+                    cursus,
+                    filiere,
+                    groupe,
+                    academicYear,
+                    branch: effectiveBranch || undefined
+                })
             });
 
             const data = await response.json();
 
-            if (response.ok) {
-                router.push("/grades");
-            } else if (response.status === 409) {
+            if (response.ok || response.status === 409) {
                 router.push("/grades");
             } else {
-                alert(`Erreur: ${data.error || "Erreur inconnue"}`);
+                toast.error(data.error || "Erreur lors de la configuration du profil");
             }
         } catch (error) {
             console.error("Error setting up profile:", error);
-            alert("Erreur lors de la configuration du profil");
+            toast.error("Erreur lors de la configuration du profil");
         } finally {
             setLoading(false);
         }
     };
 
-    const isFormComplete = cursus && filiere && groupe && academicYear && (availableBranches.length === 0 || selectedBranch);
-    const completedSteps = [cursus, filiere, groupe, academicYear, availableBranches.length > 0 && selectedBranch].filter(Boolean).length;
+    const steps = requiresBranchSelection ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+    const completedSteps = [
+        Boolean(cursus),
+        Boolean(filiere),
+        Boolean(groupe),
+        Boolean(academicYear),
+        ...(requiresBranchSelection ? [Boolean(effectiveBranch)] : [])
+    ].filter(Boolean).length;
 
-    // Loading screen
+    const isFormComplete =
+        Boolean(cursus) &&
+        Boolean(filiere) &&
+        Boolean(groupe) &&
+        Boolean(academicYear) &&
+        (!requiresBranchSelection || Boolean(effectiveBranch));
+
     if (checkingProfile) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-linear-to-b from-background to-muted">
@@ -373,8 +361,27 @@ export default function SetupPage() {
     return (
         <div className="min-h-screen bg-linear-to-b from-background via-background to-muted/50">
             <div className="px-4 py-8 md:py-12 max-w-2xl mx-auto">
+                {/* 2-Step Onboarding Stepper */}
+                <div className="mb-6 md:mb-8">
+                    <div className="flex items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm">
+                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-500/15 text-green-700 dark:text-green-400 font-medium">
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-green-500 text-white text-xs">
+                                <Check className="h-3 w-3"/>
+                            </span>
+                            <span>Étape 1/2 : Tes informations</span>
+                        </div>
+                        <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0"/>
+                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary text-primary-foreground font-medium shadow-sm">
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-foreground/20 text-xs font-bold">
+                                2
+                            </span>
+                            <span>Étape 2/2 : Ton parcours</span>
+                        </div>
+                    </div>
+                </div>
+
                 {/* Header */}
-                <div className="text-center space-y-4 mb-8 md:mb-12">
+                <div className="text-center space-y-4 mb-8 md:mb-10">
                     <div className="inline-flex items-center justify-center p-4 bg-primary/10 rounded-full">
                         <GraduationCap className="h-10 w-10 md:h-12 md:w-12 text-primary"/>
                     </div>
@@ -383,12 +390,12 @@ export default function SetupPage() {
                             {userName ? `Bienvenue ${userName} !` : "Configuration"}
                         </h1>
                         <p className="text-muted-foreground text-base md:text-lg max-w-md mx-auto">
-                            Configure ton parcours pour commencer à suivre tes notes 📊
+                            Configure ton parcours actuel pour commencer à suivre tes notes 📊
                         </p>
                     </div>
 
                     {/* Progress indicator */}
-                    <div className="flex items-center justify-center gap-2 pt-4">
+                    <div className="flex items-center justify-center gap-2 pt-2">
                         {steps.map((step) => (
                             <div
                                 key={step}
@@ -404,6 +411,21 @@ export default function SetupPage() {
                         {completedSteps}/{steps.length} étapes complétées
                     </p>
                 </div>
+
+                {/* Hint for senior students ("anciens") */}
+                {isAncien && (
+                    <div className="mb-6 p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-start gap-3">
+                        <History className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"/>
+                        <div className="text-sm space-y-1">
+                            <p className="font-medium text-amber-900 dark:text-amber-200">
+                                Tu es déjà à l&apos;EFREI depuis {detectedEntryYear} !
+                            </p>
+                            <p className="text-amber-800/90 dark:text-amber-300/90">
+                                Sélectionne d&apos;abord ton parcours de cette année ({currentAcademicYear}) ci-dessous. Tu pourras ensuite ajouter tes années précédentes en un clic depuis « Mes Notes » pour importer ton historique et tes classements.
+                            </p>
+                        </div>
+                    </div>
+                )}
 
                 {/* Main Form Card */}
                 <Card className="border-2 shadow-lg">
@@ -421,13 +443,17 @@ export default function SetupPage() {
                         <div className="space-y-3">
                             <Label className="flex items-center gap-2 text-sm font-medium">
                                 <BookOpen className="h-4 w-4 text-muted-foreground"/>
-                                Type de formation
+                                Cursus
                                 {cursus && <CheckCircle2 className="h-4 w-4 text-green-500"/>}
                             </Label>
-                            {availableCursus.length === 0 ? (
+                            {loadingCatalog ? (
                                 <div className="flex items-center gap-2 p-3 rounded-lg bg-muted/50">
                                     <Loader2 className="h-4 w-4 animate-spin"/>
-                                    <span className="text-sm text-muted-foreground">Chargement...</span>
+                                    <span className="text-sm text-muted-foreground">Chargement des parcours...</span>
+                                </div>
+                            ) : availableCursus.length === 0 ? (
+                                <div className="p-4 rounded-lg bg-muted/50 text-sm text-muted-foreground">
+                                    Aucun parcours ouvert n&apos;est disponible pour le moment. Contacte un administrateur ou fais une demande ci-dessous.
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -436,6 +462,7 @@ export default function SetupPage() {
                                         const isSelected = cursus === c;
                                         return (
                                             <button
+                                                type="button"
                                                 key={c}
                                                 onClick={() => handleCursusChange(c)}
                                                 className={`p-4 rounded-xl border-2 text-left transition-all duration-200 hover:shadow-md cursor-pointer ${
@@ -463,25 +490,23 @@ export default function SetupPage() {
                             )}
                         </div>
 
-                        {/* Filiere Selection */}
+                        {/* Promo / Niveau (Filiere) Selection */}
                         <div className="space-y-3">
                             <Label className="flex items-center gap-2 text-sm font-medium">
                                 <GraduationCap className="h-4 w-4 text-muted-foreground"/>
-                                Niveau d&apos;études
+                                Promo / Niveau
                                 {filiere && <CheckCircle2 className="h-4 w-4 text-green-500"/>}
                             </Label>
                             <Select
                                 value={filiere || ""}
                                 onValueChange={handleFiliereChange}
-                                disabled={!cursus || loadingFilieres}
+                                disabled={!cursus || availableFilieres.length === 0}
                             >
                                 <SelectTrigger className={`h-12 ${!cursus ? "opacity-50" : ""} cursor-pointer`}>
                                     <SelectValue placeholder={
                                         !cursus
-                                            ? "Sélectionne d'abord une formation"
-                                            : loadingFilieres
-                                                ? "Chargement..."
-                                                : "Choisis ton niveau"
+                                            ? "Sélectionne d'abord un cursus"
+                                            : "Choisis ta promo / ton niveau"
                                     }/>
                                 </SelectTrigger>
                                 <SelectContent>
@@ -507,25 +532,23 @@ export default function SetupPage() {
                             </Select>
                         </div>
 
-                        {/* Groupe Selection */}
+                        {/* Cohorte / Filiere (Groupe) Selection */}
                         <div className="space-y-3">
                             <Label className="flex items-center gap-2 text-sm font-medium">
                                 <Users className="h-4 w-4 text-muted-foreground"/>
-                                Spécialité
+                                Cohorte / Filière
                                 {groupe && <CheckCircle2 className="h-4 w-4 text-green-500"/>}
                             </Label>
                             <Select
                                 value={groupe || ""}
                                 onValueChange={handleGroupeChange}
-                                disabled={!filiere || loadingGroupes}
+                                disabled={!filiere || availableGroupes.length === 0}
                             >
                                 <SelectTrigger className={`h-12 ${!filiere ? "opacity-50" : ""} cursor-pointer`}>
                                     <SelectValue placeholder={
                                         !filiere
-                                            ? "Sélectionne d'abord un niveau"
-                                            : loadingGroupes
-                                                ? "Chargement..."
-                                                : "Choisis ton groupe"
+                                            ? "Sélectionne d'abord ta promo / niveau"
+                                            : "Choisis ta cohorte / filière"
                                     }/>
                                 </SelectTrigger>
                                 <SelectContent>
@@ -550,15 +573,13 @@ export default function SetupPage() {
                             <Select
                                 value={academicYear || ""}
                                 onValueChange={handleYearChange}
-                                disabled={!groupe || loadingYears}
+                                disabled={!groupe || availableYears.length === 0}
                             >
                                 <SelectTrigger className={`h-12 ${!groupe ? "opacity-50" : ""} cursor-pointer`}>
                                     <SelectValue placeholder={
                                         !groupe
-                                            ? "Sélectionne d'abord un groupe"
-                                            : loadingYears
-                                                ? "Chargement..."
-                                                : "Choisis l'année"
+                                            ? "Sélectionne d'abord ta cohorte"
+                                            : "Choisis l'année académique"
                                     }/>
                                 </SelectTrigger>
                                 <SelectContent>
@@ -574,21 +595,20 @@ export default function SetupPage() {
                             </Select>
                         </div>
 
-                        {/* Branch Selection (if any) */}
-                        {availableBranches.length > 0 && (
+                        {/* Classe (Branch) Selection - only shown if > 1 branch exists */}
+                        {requiresBranchSelection && (
                             <div className="space-y-3">
                                 <Label className="flex items-center gap-2 text-sm font-medium">
-                                    <Sparkles className="h-4 w-4 text-muted-foreground"/>
-                                    Groupe
-                                    {selectedBranch && <CheckCircle2 className="h-4 w-4 text-green-500"/>}
+                                    <Layers className="h-4 w-4 text-muted-foreground"/>
+                                    Classe
+                                    {effectiveBranch && <CheckCircle2 className="h-4 w-4 text-green-500"/>}
                                 </Label>
                                 <Select
                                     value={selectedBranch}
                                     onValueChange={handleBranchChange}
-                                    disabled={availableBranches.length === 0}
                                 >
-                                    <SelectTrigger className={`h-12 ${availableBranches.length === 0 ? "opacity-50" : ""} cursor-pointer`}>
-                                        <SelectValue placeholder="Choisis ta branche"/>
+                                    <SelectTrigger className="h-12 cursor-pointer">
+                                        <SelectValue placeholder="Choisis ta classe"/>
                                     </SelectTrigger>
                                     <SelectContent>
                                         {availableBranches.map((branch) => (
@@ -634,10 +654,10 @@ export default function SetupPage() {
                                             {academicYear}
                                         </Badge>
                                     )}
-                                    {selectedBranch && (
+                                    {effectiveBranch && (
                                         <Badge variant="secondary" className="gap-1">
-                                            <Sparkles className="h-3 w-3"/>
-                                            {selectedBranch}
+                                            <Layers className="h-3 w-3"/>
+                                            Classe : {effectiveBranch}
                                         </Badge>
                                     )}
                                 </div>
@@ -663,8 +683,8 @@ export default function SetupPage() {
                                 </>
                             ) : (
                                 <>
-                                    Complete ta sélection
-                                    <span className="text-sm opacity-70">({completedSteps}/4)</span>
+                                    Complète ta sélection
+                                    <span className="text-sm opacity-70">({completedSteps}/{steps.length})</span>
                                 </>
                             )}
                         </Button>
@@ -674,10 +694,10 @@ export default function SetupPage() {
                 {/* Help text */}
                 <div className="text-center mt-6 px-4 space-y-2">
                     <p className="text-sm text-muted-foreground">
-                        Tu pourras modifier ton parcours plus tard dans les notes
+                        Tu pourras modifier ton parcours ou ajouter tes années précédentes plus tard dans « Mes Notes »
                     </p>
                     <div>
-                        <RequestNewPathDialog triggerVariant="outline" />
+                        <RequestNewPathDialog triggerVariant="outline"/>
                     </div>
                 </div>
             </div>

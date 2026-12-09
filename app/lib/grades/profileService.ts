@@ -1,5 +1,5 @@
 import clientPromise from "../mongodb";
-import {ObjectId} from "mongodb";
+import {Db, ObjectId} from "mongodb";
 import {
     AcademicProfileDB,
     AcademicProfile,
@@ -10,13 +10,85 @@ import {
     AcademicYearTemplateDB,
     UserSemesterDB,
     Branch,
-    ManualOfficialRanking
+    ManualOfficialRanking,
+    Module,
+    GradeEntry
 } from "./types";
-import {getCurrentAcademicYear} from "./utils";
+import {
+    calculateECTSObtained,
+    calculateSemesterAverage,
+    getCurrentAcademicYear,
+    normalizeUEsWithSubGrades
+} from "./utils";
 
 const PROFILE_COLLECTION = "academicProfiles";
 const YEAR_TEMPLATE_COLLECTION = "academicYearTemplates";
 const SEMESTER_COLLECTION = "userSemesters";
+
+/**
+ * Normalize strings for resilient matching across templates (case/accent/whitespace insensitive)
+ */
+function normalizeKey(value: string | undefined | null): string {
+    return (value || "")
+        .trim()
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\s+/g, " ");
+}
+
+/**
+ * Resolve entry year from explicit parameter or student's 8-digit studentNumber (e.g. 2024xxxx -> "2024")
+ */
+async function resolveEntryYear(
+    db: Db,
+    userId: string,
+    entryYearParam?: string
+): Promise<string> {
+    const currentYear = new Date().getFullYear();
+
+    if (entryYearParam && /^\d{4}$/.test(entryYearParam.trim())) {
+        const parsed = parseInt(entryYearParam.trim(), 10);
+        if (parsed >= 2000 && parsed <= currentYear + 1) {
+            return parsed.toString();
+        }
+    }
+
+    const user = await db.collection("users").findOne(
+        {_id: new ObjectId(userId)},
+        {projection: {studentNumber: 1}}
+    );
+
+    if (typeof user?.studentNumber === "string") {
+        const trimmed = user.studentNumber.trim();
+        if (/^\d{8}$/.test(trimmed)) {
+            const parsed = parseInt(trimmed.slice(0, 4), 10);
+            if (parsed >= 2000 && parsed <= currentYear + 1) {
+                return parsed.toString();
+            }
+        }
+    }
+
+    return currentYear.toString();
+}
+
+/**
+ * Find matching year template by exact structural fields, falling back to generated code
+ */
+async function findYearTemplate(
+    db: Db,
+    cursus: Cursus,
+    filiere: Filiere,
+    groupe: Groupe,
+    academicYear: string
+): Promise<AcademicYearTemplateDB | null> {
+    const col = db.collection<AcademicYearTemplateDB>(YEAR_TEMPLATE_COLLECTION);
+    const byFields = await col.findOne({cursus, filiere, groupe, academicYear});
+    if (byFields) return byFields;
+
+    const code = `${cursus}_${filiere}_${groupe}_${academicYear}`.toUpperCase();
+    return col.findOne({code});
+}
 
 /**
  * Create user semesters from a year template for a specific path
@@ -34,13 +106,7 @@ async function createUserSemestersFromTemplate(
     const db = client.db();
 
     // Find matching year template
-    const template = await db.collection<AcademicYearTemplateDB>(YEAR_TEMPLATE_COLLECTION)
-        .findOne({
-            cursus,
-            filiere,
-            groupe,
-            academicYear
-        });
+    const template = await findYearTemplate(db, cursus, filiere, groupe, academicYear);
 
     if (!template || template.semesters.length === 0) {
         // No template found or no semesters defined - user will add semesters manually later
@@ -142,13 +208,14 @@ export async function createAcademicProfile(
     filiere: Filiere,
     groupe: Groupe,
     branch: Branch,
-    academicYearParam?: string
+    academicYearParam?: string,
+    entryYearParam?: string
 ): Promise<AcademicProfile> {
     const client = await clientPromise;
     const db = client.db();
 
-    const currentYear = new Date().getFullYear();
     const academicYear = academicYearParam || getCurrentAcademicYear();
+    const entryYear = await resolveEntryYear(db, userId, entryYearParam);
 
     // Create first academic path
     const firstPath: AcademicPath = {
@@ -156,6 +223,7 @@ export async function createAcademicProfile(
         cursus,
         filiere,
         groupe,
+        ...(branch ? {branch} : {}),
         academicYear,
         isActive: true,
         createdAt: new Date()
@@ -165,7 +233,7 @@ export async function createAcademicProfile(
         userId: new ObjectId(userId),
         userEmail,
         paths: [firstPath],
-        entryYear: currentYear.toString(),
+        entryYear,
         createdAt: new Date(),
         updatedAt: new Date()
     };
@@ -206,6 +274,7 @@ export async function addAcademicPath(
         cursus,
         filiere,
         groupe,
+        ...(branch ? {branch} : {}),
         academicYear: pathAcademicYear,
         isActive: setAsActive || false,
         createdAt: new Date()
@@ -237,15 +306,339 @@ export async function addAcademicPath(
 
     if (!result.value) return null;
 
-
     // Create user semesters from matching year template
     const email = userEmail || result.value.userEmail;
-    await createUserSemestersFromTemplate(userId, email, cursus, filiere, groupe,branch, pathAcademicYear);
+    await createUserSemestersFromTemplate(userId, email, cursus, filiere, groupe, branch, pathAcademicYear);
 
     return {
         ...result.value,
         _id: result.value._id.toString(),
         userId: result.value.userId.toString()
+    };
+}
+
+/**
+ * Update ONLY the Classe (branch) on an existing academic path and all its userSemesters
+ */
+export async function updatePathBranch(
+    userId: string,
+    pathId: string,
+    branch: Branch
+): Promise<AcademicProfile | null> {
+    const client = await clientPromise;
+    const db = client.db();
+
+    const profile = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
+        .findOne({userId: new ObjectId(userId)});
+
+    if (!profile) return null;
+
+    const targetPath = profile.paths.find(p => p.id === pathId);
+    if (!targetPath) return null;
+
+    const normalizedBranch = (branch || "").trim();
+
+    const updatedPaths = profile.paths.map(p => {
+        if (p.id !== pathId) return p;
+        if (!normalizedBranch) {
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            const {branch: _, ...rest} = p;
+            return rest;
+        }
+        return {
+            ...p,
+            branch: normalizedBranch
+        };
+    });
+
+    const result = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
+        .findOneAndUpdate(
+            {userId: new ObjectId(userId)},
+            {
+                $set: {
+                    paths: updatedPaths,
+                    updatedAt: new Date()
+                }
+            },
+            {returnDocument: 'after'}
+        );
+
+    if (!result.value) return null;
+
+    // Also update branch on all associated userSemesters
+    await db.collection<UserSemesterDB>(SEMESTER_COLLECTION).updateMany(
+        {
+            userId: new ObjectId(userId),
+            cursus: targetPath.cursus,
+            filiere: targetPath.filiere,
+            groupe: targetPath.groupe,
+            academicYear: targetPath.academicYear
+        },
+        {
+            $set: {
+                branch: normalizedBranch,
+                updatedAt: new Date()
+            }
+        }
+    );
+
+    return {
+        ...result.value,
+        _id: result.value._id.toString(),
+        userId: result.value.userId.toString()
+    };
+}
+
+export interface ReplaceAcademicPathResult {
+    profile: AcademicProfile;
+    preservedGradesCount: number;
+}
+
+function hasEnteredGrade(g: GradeEntry): boolean {
+    if (g.grade !== null && !Number.isNaN(g.grade)) return true;
+    if (g.subGrades && g.subGrades.some(sg => sg.grade !== null && !Number.isNaN(sg.grade))) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Atomically replace an existing academic path with a new cursus/filiere/groupe/branch/academicYear.
+ * When preserveCommonGrades is true, copies entered grades (and subGrades) onto matching
+ * modules (by module.code) and evaluations (by type + normalized name, or same index/type).
+ */
+export async function replaceAcademicPath(
+    userId: string,
+    userEmail: string,
+    pathId: string,
+    newCursus: Cursus,
+    newFiliere: Filiere,
+    newGroupe: Groupe,
+    newBranch: Branch,
+    newAcademicYear: string,
+    preserveCommonGrades: boolean = true
+): Promise<ReplaceAcademicPathResult | null> {
+    const client = await clientPromise;
+    const db = client.db();
+
+    const profile = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
+        .findOne({userId: new ObjectId(userId)});
+
+    if (!profile) return null;
+
+    const oldPath = profile.paths.find(p => p.id === pathId);
+    if (!oldPath) return null;
+
+    // Ensure no other path already uses the target academic year
+    if (profile.paths.some(p => p.id !== pathId && p.academicYear === newAcademicYear)) {
+        throw new Error("CONFLICT_YEAR");
+    }
+
+    const normalizedBranch = (newBranch || "").trim();
+
+    // Load old semesters before deleting them
+    const oldSemesters = await db.collection<UserSemesterDB>(SEMESTER_COLLECTION)
+        .find({
+            userId: new ObjectId(userId),
+            cursus: oldPath.cursus,
+            filiere: oldPath.filiere,
+            groupe: oldPath.groupe,
+            academicYear: oldPath.academicYear
+        })
+        .toArray();
+
+    // Index old modules by semester and globally by module code (or normalized name fallback)
+    const oldModulesBySemester = new Map<number, Map<string, Module>>();
+    const allOldModulesByCode = new Map<string, Module>();
+
+    for (const oldSem of oldSemesters) {
+        const semMap = new Map<string, Module>();
+        for (const ue of oldSem.ues) {
+            for (const mod of ue.modules) {
+                const codeKey = normalizeKey(mod.code);
+                if (codeKey) {
+                    semMap.set(codeKey, mod);
+                    if (!allOldModulesByCode.has(codeKey)) {
+                        allOldModulesByCode.set(codeKey, mod);
+                    }
+                }
+            }
+        }
+        oldModulesBySemester.set(oldSem.semester, semMap);
+    }
+
+    // Find new template
+    const newTemplate = await findYearTemplate(db, newCursus, newFiliere, newGroupe, newAcademicYear);
+    let preservedGradesCount = 0;
+
+    const newSemestersToInsert: Omit<UserSemesterDB, '_id'>[] = [];
+
+    if (newTemplate && newTemplate.semesters.length > 0) {
+        for (const semesterData of newTemplate.semesters) {
+            const semModuleMap = oldModulesBySemester.get(semesterData.semester);
+
+            const rawUEs = semesterData.ues.map(ue => ({
+                ...ue,
+                modules: ue.modules.map(mod => {
+                    const codeKey = normalizeKey(mod.code);
+                    const oldMod = preserveCommonGrades && codeKey
+                        ? (semModuleMap?.get(codeKey) ?? allOldModulesByCode.get(codeKey))
+                        : undefined;
+
+                    const usedOldIndices = new Set<number>();
+
+                    const migratedGrades = mod.grades.map((grade, idx) => {
+                        if (!oldMod) {
+                            return {
+                                ...grade,
+                                grade: null
+                            };
+                        }
+
+                        const targetNameKey = normalizeKey(grade.name);
+
+                        // Priority 1: exact type + normalized name
+                        let matchIdx = oldMod.grades.findIndex(
+                            (og, i) =>
+                                !usedOldIndices.has(i) &&
+                                og.type === grade.type &&
+                                normalizeKey(og.name) === targetNameKey
+                        );
+
+                        // Priority 2: same type + same index
+                        if (matchIdx === -1) {
+                            const sameIdxGrade = oldMod.grades[idx];
+                            if (
+                                sameIdxGrade &&
+                                !usedOldIndices.has(idx) &&
+                                sameIdxGrade.type === grade.type
+                            ) {
+                                matchIdx = idx;
+                            }
+                        }
+
+                        // Priority 3: first unused evaluation with same type
+                        if (matchIdx === -1) {
+                            matchIdx = oldMod.grades.findIndex(
+                                (og, i) => !usedOldIndices.has(i) && og.type === grade.type
+                            );
+                        }
+
+                        if (matchIdx !== -1) {
+                            usedOldIndices.add(matchIdx);
+                            const matchedOld = oldMod.grades[matchIdx];
+                            if (hasEnteredGrade(matchedOld)) {
+                                preservedGradesCount += 1;
+                                return {
+                                    ...grade,
+                                    grade: matchedOld.grade,
+                                    ...(matchedOld.subGrades && matchedOld.subGrades.length > 0
+                                        ? {
+                                            subGrades: matchedOld.subGrades.map(sg => ({...sg}))
+                                        }
+                                        : {})
+                                };
+                            }
+                        }
+
+                        return {
+                            ...grade,
+                            grade: null
+                        };
+                    });
+
+                    return {
+                        ...mod,
+                        grades: migratedGrades,
+                        average: null
+                    };
+                }),
+                average: null
+            }));
+
+            const normalizedUEs = normalizeUEsWithSubGrades(rawUEs);
+            const {average} = calculateSemesterAverage(normalizedUEs);
+            const ectsObtained = average !== null ? calculateECTSObtained(normalizedUEs) : null;
+
+            newSemestersToInsert.push({
+                userId: new ObjectId(userId),
+                userEmail,
+                templateId: newTemplate._id,
+                templateVersion: newTemplate.version,
+                name: semesterData.name,
+                code: `${newTemplate.code}_S${semesterData.semester}`,
+                cursus: newCursus,
+                filiere: newFiliere,
+                groupe: newGroupe,
+                branch: normalizedBranch,
+                semester: semesterData.semester,
+                academicYear: newAcademicYear,
+                ues: normalizedUEs,
+                totalECTS: semesterData.totalECTS,
+                average,
+                ectsObtained,
+                locked: false,
+                createdAt: new Date(),
+                updatedAt: new Date()
+            });
+        }
+    }
+
+    // Delete old semesters for the replaced path
+    await db.collection<UserSemesterDB>(SEMESTER_COLLECTION).deleteMany({
+        userId: new ObjectId(userId),
+        cursus: oldPath.cursus,
+        filiere: oldPath.filiere,
+        groupe: oldPath.groupe,
+        academicYear: oldPath.academicYear
+    });
+
+    // Insert new semesters
+    if (newSemestersToInsert.length > 0) {
+        await db.collection<Omit<UserSemesterDB, '_id'>>(SEMESTER_COLLECTION)
+            .insertMany(newSemestersToInsert);
+    }
+
+    // Update the path in-place on academicProfiles
+    const updatedPaths = profile.paths.map(p => {
+        if (p.id !== pathId) return p;
+        const nextPath: AcademicPath = {
+            id: p.id,
+            cursus: newCursus,
+            filiere: newFiliere,
+            groupe: newGroupe,
+            ...(normalizedBranch ? {branch: normalizedBranch} : {}),
+            academicYear: newAcademicYear,
+            isActive: p.isActive,
+            createdAt: p.createdAt,
+            ...(p.manualOfficialRanking && p.academicYear === newAcademicYear
+                ? {manualOfficialRanking: p.manualOfficialRanking}
+                : {})
+        };
+        return nextPath;
+    });
+
+    const result = await db.collection<AcademicProfileDB>(PROFILE_COLLECTION)
+        .findOneAndUpdate(
+            {userId: new ObjectId(userId)},
+            {
+                $set: {
+                    paths: updatedPaths,
+                    updatedAt: new Date()
+                }
+            },
+            {returnDocument: 'after'}
+        );
+
+    if (!result.value) return null;
+
+    return {
+        profile: {
+            ...result.value,
+            _id: result.value._id.toString(),
+            userId: result.value.userId.toString()
+        },
+        preservedGradesCount
     };
 }
 
@@ -390,4 +783,3 @@ export async function updateManualOfficialRanking(
         userId: result.value.userId.toString()
     };
 }
-

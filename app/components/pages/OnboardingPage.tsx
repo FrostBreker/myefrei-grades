@@ -7,6 +7,7 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {User, ArrowRight, Loader2, Sparkles, Check} from "lucide-react";
+import {toast} from "@components/ui/ToastProvider";
 
 export default function OnboardingPage() {
     const router = useRouter();
@@ -33,12 +34,15 @@ export default function OnboardingPage() {
     // Regex pour les noms (lettres, accents, tirets, apostrophes, espaces)
     const nameRegex = /^[a-zA-ZÀ-ÿ\s'-]+$/;
 
-    // Formater le prénom (première lettre en majuscule)
+    // Formater le prénom (première lettre en majuscule en préservant espaces et tirets)
     const formatFirstName = (value: string): string => {
         return value
-            .split(/[\s-]+/)
-            .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-            .join(value.includes('-') ? '-' : ' ');
+            .split(/([\s-]+)/)
+            .map((part) => {
+                if (!part || /^[\s-]+$/.test(part)) return part;
+                return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+            })
+            .join("");
     };
 
     // Formater le nom de famille (tout en majuscule)
@@ -233,11 +237,13 @@ export default function OnboardingPage() {
                 // Rediriger vers la page de setup du cursus
                 router.push("/setup");
             } else {
-                setStudentNumberError(data.error || "Erreur lors de la sauvegarde");
+                const errMsg = data.error || "Erreur lors de la sauvegarde";
+                setStudentNumberError(errMsg);
+                toast.error(errMsg);
             }
         } catch (error) {
             console.error("Error saving profile:", error);
-            alert("Erreur lors de la sauvegarde du profil");
+            toast.error("Erreur lors de la sauvegarde du profil");
         } finally {
             setLoading(false);
         }
@@ -254,6 +260,25 @@ export default function OnboardingPage() {
     return (
         <div className="min-h-screen bg-linear-to-b from-background to-muted py-8 md:py-12">
             <div className="px-4 sm:px-6 max-w-2xl mx-auto">
+                {/* 2-Step Onboarding Stepper */}
+                <div className="mb-6 md:mb-8">
+                    <div className="flex items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm">
+                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary text-primary-foreground font-medium shadow-sm">
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-foreground/20 text-xs font-bold">
+                                1
+                            </span>
+                            <span>Étape 1/2 : Tes informations</span>
+                        </div>
+                        <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0"/>
+                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-muted text-muted-foreground font-medium">
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-background text-xs font-bold">
+                                2
+                            </span>
+                            <span>Étape 2/2 : Ton parcours</span>
+                        </div>
+                    </div>
+                </div>
+
                 {/* Header */}
                 <div className="text-center space-y-3 md:space-y-4 mb-8 md:mb-12">
                     <div className="flex justify-center">

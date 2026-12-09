@@ -2,12 +2,14 @@
 
 import { toast } from "@components/ui/ToastProvider";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
     Dialog,
     DialogContent,
@@ -30,31 +32,37 @@ import {
     Loader2
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import {UserDB} from "@lib/user/types";
-import {Switch} from "@/components/ui/switch";
+import { UserDB } from "@lib/user/types";
+import { Switch } from "@/components/ui/switch";
 
 interface SettingsPageProps {
-    user:UserDB;
+    user: UserDB;
 }
 
 export default function SettingsPage({ user }: SettingsPageProps) {
     const router = useRouter();
     const { theme, setTheme } = useTheme();
+    const [mounted, setMounted] = useState(false);
+
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+    const [deleteConfirmText, setDeleteConfirmText] = useState("");
     const [isDeleting, setIsDeleting] = useState(false);
 
     const [nameInStats, setNameInStats] = useState(user.nameInStats || false);
+    const [savingNameInStats, setSavingNameInStats] = useState(false);
 
-    const [edited, setEdited] = useState(false);
-    const [text, setText] = useState("-");
+    useEffect(() => {
+        setMounted(true);
+    }, []);
 
     const handlerChangeNameInStats = async (value: boolean) => {
+        const previousValue = nameInStats;
         setNameInStats(value);
-        setEdited(true);
+        setSavingNameInStats(true);
         try {
             const response = await fetch("/api/user/profile", {
                 method: "PUT",
-                headers: {"Content-Type": "application/json"},
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     firstName: user.firstName,
                     lastName: user.lastName,
@@ -65,23 +73,22 @@ export default function SettingsPage({ user }: SettingsPageProps) {
 
             const data = await response.json();
             if (response.ok && data.success) {
-                setText("success-Paramètre mis à jour avec succès");
+                toast.success("Paramètre mis à jour avec succès");
             } else {
-                setText("error-" + (data.error || "Erreur lors de la mise à jour du profil"));
+                setNameInStats(previousValue);
+                toast.error(data.error || "Erreur lors de la mise à jour du profil");
             }
         } catch (error) {
             console.error("Error saving profile:", error);
+            setNameInStats(previousValue);
             toast.error("Erreur lors de la sauvegarde du profil");
-            setText("error-Erreur lors de la mise à jour du profil");
         } finally {
-            setTimeout(() => {
-                setEdited(false);
-                setText("-");
-            }, 3000);
+            setSavingNameInStats(false);
         }
-    }
+    };
 
     const handleDeleteAccount = async () => {
+        if (deleteConfirmText.trim() !== "SUPPRIMER") return;
         setIsDeleting(true);
         try {
             const response = await fetch("/api/user/delete", {
@@ -99,6 +106,7 @@ export default function SettingsPage({ user }: SettingsPageProps) {
         } finally {
             setIsDeleting(false);
             setDeleteDialogOpen(false);
+            setDeleteConfirmText("");
         }
     };
 
@@ -107,6 +115,8 @@ export default function SettingsPage({ user }: SettingsPageProps) {
         { value: "dark", label: "Sombre", icon: Moon },
         { value: "system", label: "Système", icon: Monitor },
     ];
+
+    const canConfirmDelete = deleteConfirmText.trim() === "SUPPRIMER" && !isDeleting;
 
     return (
         <div className="min-h-screen bg-linear-to-b from-background to-muted py-8 md:py-12">
@@ -141,18 +151,20 @@ export default function SettingsPage({ user }: SettingsPageProps) {
                                 <div className="grid grid-cols-3 gap-3">
                                     {themeOptions.map((option) => {
                                         const Icon = option.icon;
+                                        const isActive = mounted && theme === option.value;
                                         return (
                                             <button
+                                                type="button"
                                                 key={option.value}
                                                 onClick={() => setTheme(option.value)}
                                                 className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all cursor-pointer ${
-                                                    theme === option.value
+                                                    isActive
                                                         ? "border-primary bg-primary/5"
                                                         : "border-muted hover:border-primary/50"
                                                 }`}
                                             >
-                                                <Icon className={`h-5 w-5 ${theme === option.value ? "text-primary" : "text-muted-foreground"}`} />
-                                                <span className={`text-sm font-medium ${theme === option.value ? "text-primary" : ""}`}>
+                                                <Icon className={`h-5 w-5 ${isActive ? "text-primary" : "text-muted-foreground"}`} />
+                                                <span className={`text-sm font-medium ${isActive ? "text-primary" : ""}`}>
                                                     {option.label}
                                                 </span>
                                             </button>
@@ -185,34 +197,28 @@ export default function SettingsPage({ user }: SettingsPageProps) {
                             </div>
                             <Badge variant="secondary">Google</Badge>
                         </div>
-                        <div>
-                            <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50">
-                                <div>
-                                    <p className="font-medium">Afficher mon nom dans les statistiques</p>
-                                    <p className="text-sm text-muted-foreground">
-                                        Choisis si tu souhaites que ton nom apparaisse dans les statistiques globales
-                                    </p>
-                                </div>
-                                <div className="flex items-center space-x-3">
-                                    <Switch
-                                        className={"cursor-pointer"}
-                                        checked={nameInStats}
-                                        onCheckedChange={handlerChangeNameInStats}
-                                    />
-                                </div>
+                        <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50 gap-4">
+                            <div>
+                                <p className="font-medium">Afficher mon nom dans les statistiques</p>
+                                <p className="text-sm text-muted-foreground">
+                                    Choisis si tu souhaites que ton nom apparaisse dans les statistiques globales
+                                </p>
                             </div>
-                            {edited && (
-                                <div className={"mt-2 text-sm" + (text.split("-")[0] === "success" ? " text-green-600" : " text-red-600")}>
-                                    {text.split("-")[1]}
-                                </div>
-                            )}
+                            <div className="flex items-center space-x-3 shrink-0">
+                                <Switch
+                                    className="cursor-pointer"
+                                    checked={nameInStats}
+                                    disabled={savingNameInStats}
+                                    onCheckedChange={handlerChangeNameInStats}
+                                />
+                            </div>
                         </div>
                         <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50">
                             <div>
                                 <p className="font-medium">Mon Profil</p>
                                 <p className="text-sm text-muted-foreground">Voir et modifier mes informations</p>
                             </div>
-                            <Button variant="outline" size="sm" onClick={() => router.push("/profile")} className={"cursor-pointer"}>
+                            <Button variant="outline" size="sm" onClick={() => router.push("/profile")} className="cursor-pointer">
                                 Voir
                                 <ExternalLink className="ml-2 h-4 w-4" />
                             </Button>
@@ -239,7 +245,7 @@ export default function SettingsPage({ user }: SettingsPageProps) {
                                 <p className="font-medium">Politique de confidentialité</p>
                                 <p className="text-sm text-muted-foreground">Comment nous utilisons tes données</p>
                             </div>
-                            <Button variant="outline" size="sm" onClick={() => router.push("/privacy")} className={"cursor-pointer"}>
+                            <Button variant="outline" size="sm" onClick={() => router.push("/privacy")} className="cursor-pointer">
                                 Lire
                                 <ExternalLink className="ml-2 h-4 w-4" />
                             </Button>
@@ -249,7 +255,17 @@ export default function SettingsPage({ user }: SettingsPageProps) {
                                 <p className="font-medium">Conditions d&apos;utilisation</p>
                                 <p className="text-sm text-muted-foreground">Les règles d&apos;utilisation du service</p>
                             </div>
-                            <Button variant="outline" size="sm" onClick={() => router.push("/terms")} className={"cursor-pointer"}>
+                            <Button variant="outline" size="sm" onClick={() => router.push("/terms")} className="cursor-pointer">
+                                Lire
+                                <ExternalLink className="ml-2 h-4 w-4" />
+                            </Button>
+                        </div>
+                        <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50">
+                            <div>
+                                <p className="font-medium">Mentions légales</p>
+                                <p className="text-sm text-muted-foreground">Informations légales et hébergement</p>
+                            </div>
+                            <Button variant="outline" size="sm" onClick={() => router.push("/legal")} className="cursor-pointer">
                                 Lire
                                 <ExternalLink className="ml-2 h-4 w-4" />
                             </Button>
@@ -291,12 +307,18 @@ export default function SettingsPage({ user }: SettingsPageProps) {
                                 <p className="font-medium">Supprimer mon compte</p>
                                 <p className="text-sm text-muted-foreground">Toutes tes données seront supprimées définitivement</p>
                             </div>
-                            <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+                            <Dialog
+                                open={deleteDialogOpen}
+                                onOpenChange={(open) => {
+                                    setDeleteDialogOpen(open);
+                                    if (!open) setDeleteConfirmText("");
+                                }}
+                            >
                                 <DialogTrigger asChild>
                                     <Button
                                         variant="destructive"
                                         size="sm"
-                                        className={"cursor-pointer"}
+                                        className="cursor-pointer"
                                     >
                                         <Trash2 className="mr-2 h-4 w-4" />
                                         Supprimer
@@ -308,28 +330,46 @@ export default function SettingsPage({ user }: SettingsPageProps) {
                                             <AlertTriangle className="h-5 w-5" />
                                             Supprimer ton compte ?
                                         </DialogTitle>
-                                        <DialogDescription className="pt-4 space-y-2">
-                                            <p>Cette action est <strong>irréversible</strong>. Toutes tes données seront supprimées :</p>
-                                            <ul className="list-disc list-inside text-sm space-y-1 mt-2">
-                                                <li>Ton profil et tes informations personnelles</li>
-                                                <li>Toutes tes notes enregistrées</li>
-                                                <li>Ton historique et tes statistiques</li>
-                                            </ul>
+                                        <DialogDescription asChild>
+                                            <div className="pt-4 space-y-3 text-sm text-muted-foreground">
+                                                <p>Cette action est <strong>irréversible</strong>. Toutes tes données seront supprimées :</p>
+                                                <ul className="list-disc list-inside text-sm space-y-1">
+                                                    <li>Ton profil et tes informations personnelles</li>
+                                                    <li>Toutes tes notes enregistrées</li>
+                                                    <li>Ton historique et tes statistiques</li>
+                                                </ul>
+                                            </div>
                                         </DialogDescription>
                                     </DialogHeader>
+                                    <div className="space-y-2 py-2">
+                                        <Label htmlFor="delete-confirm-input" className="text-sm">
+                                            Tape <span className="font-mono font-bold text-red-500">SUPPRIMER</span> pour confirmer :
+                                        </Label>
+                                        <Input
+                                            id="delete-confirm-input"
+                                            value={deleteConfirmText}
+                                            onChange={(e) => setDeleteConfirmText(e.target.value)}
+                                            placeholder="SUPPRIMER"
+                                            autoComplete="off"
+                                            className="font-mono"
+                                        />
+                                    </div>
                                     <DialogFooter className="gap-2 sm:gap-0">
                                         <Button
                                             variant="outline"
-                                            onClick={() => setDeleteDialogOpen(false)}
-                                            className={"cursor-pointer"}
+                                            onClick={() => {
+                                                setDeleteDialogOpen(false);
+                                                setDeleteConfirmText("");
+                                            }}
+                                            className="cursor-pointer"
                                         >
                                             Annuler
                                         </Button>
                                         <Button
                                             variant="destructive"
                                             onClick={handleDeleteAccount}
-                                            disabled={isDeleting}
-                                            className={"cursor-pointer"}
+                                            disabled={!canConfirmDelete}
+                                            className="cursor-pointer"
                                         >
                                             {isDeleting ? (
                                                 <>
