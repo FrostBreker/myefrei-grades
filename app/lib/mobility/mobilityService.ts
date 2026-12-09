@@ -1,5 +1,6 @@
 import {ObjectId} from "mongodb";
 import clientPromise from "@lib/mongodb";
+import {getCurrentAcademicYear} from "@lib/grades/utils";
 import {DEFAULT_MOBILITY_DESTINATIONS} from "@lib/mobility/defaultDestinations";
 import {DEFAULT_MOBILITY_MAJORS, DEFAULT_MOBILITY_MINORS} from "@lib/mobility/defaultMajors";
 import {
@@ -19,7 +20,6 @@ import {
     computeAcademicScore,
     evaluateUserMobility,
     LiveCohortCandidate,
-    resolveEffectiveAverages,
     runLiveCohortSimulation,
 } from "@lib/mobility/simulator";
 
@@ -297,6 +297,9 @@ export async function detectUserAveragesBatch(
             .toArray(),
     ]);
 
+    const currentAcademicYear = getCurrentAcademicYear();
+    const usersWithAcademicPaths = new Set<string>();
+
     for (const uid of userIds) {
         result.set(uid, {s1: null, s2: null, s3: null, isP2: false, latestLevel: null});
     }
@@ -304,18 +307,32 @@ export async function detectUserAveragesBatch(
     for (const ap of academicProfiles) {
         const uid = ap.userId.toString();
         const entry = result.get(uid);
-        if (!entry || !Array.isArray(ap.paths)) continue;
+        if (!entry || !Array.isArray(ap.paths) || ap.paths.length === 0) continue;
 
-        const hasP2 = ap.paths.some((p: { filiere?: string }) => p.filiere === "P2");
-        if (hasP2) {
-            entry.isP2 = true;
-            entry.latestLevel = "P2";
-        } else if (ap.paths.length > 0) {
-            const sorted = [...ap.paths].sort((a: { academicYear?: string }, b: { academicYear?: string }) =>
-                (b.academicYear ?? "").localeCompare(a.academicYear ?? "")
-            );
-            entry.latestLevel = sorted[0]?.filiere ?? null;
-        }
+        usersWithAcademicPaths.add(uid);
+        const sortedPaths = [...ap.paths].sort(
+            (
+                a: { academicYear?: string; isActive?: boolean },
+                b: { academicYear?: string; isActive?: boolean }
+            ) => {
+                const yearCmp = (b.academicYear ?? "").localeCompare(a.academicYear ?? "");
+                if (yearCmp !== 0) return yearCmp;
+                return Number(Boolean(b.isActive)) - Number(Boolean(a.isActive));
+            }
+        );
+
+        const activeCurrentYearPath = sortedPaths.find(
+            (p: { isActive?: boolean; academicYear?: string }) =>
+                Boolean(p.isActive) && p.academicYear === currentAcademicYear
+        );
+        const currentPath = activeCurrentYearPath ?? sortedPaths[0];
+
+        entry.latestLevel = currentPath?.filiere ?? null;
+        entry.isP2 = Boolean(
+            currentPath &&
+                currentPath.filiere === "P2" &&
+                currentPath.academicYear === currentAcademicYear
+        );
     }
 
     for (const sem of semesters) {
@@ -323,9 +340,10 @@ export async function detectUserAveragesBatch(
         const entry = result.get(uid);
         if (!entry) continue;
 
-        if (sem.filiere === "P2") {
-            entry.isP2 = true;
-            entry.latestLevel = "P2";
+        // Only infer level/isP2 from userSemesters when no academicProfiles path exists
+        if (!usersWithAcademicPaths.has(uid) && entry.latestLevel === null) {
+            entry.latestLevel = sem.filiere ?? null;
+            entry.isP2 = sem.filiere === "P2" && sem.academicYear === currentAcademicYear;
         }
 
         const avg = typeof sem.average === "number" && Number.isFinite(sem.average) ? sem.average : null;
@@ -401,13 +419,11 @@ export async function saveMobilityProfile(
     const db = client.db();
     const userObjectId = new ObjectId(userId);
 
-    const autoMap = await detectUserAveragesBatch([userId]);
-    const auto = autoMap.get(userId) ?? {s1: null, s2: null, s3: null, isP2: false, latestLevel: null};
-
     const existing = await db
         .collection<MobilityProfileDB>(PROFILES_COLLECTION)
         .findOne({userId: userObjectId});
-    const base = existing ? serializeProfile(existing, auto.isP2) : defaultMobilityProfile(userId, auto.isP2);
+    const isP2Cached = existing?.isP2Pool ?? false;
+    const base = existing ? serializeProfile(existing, isP2Cached) : defaultMobilityProfile(userId, isP2Cached);
 
     const cleanNum = (v: unknown): number | null => {
         if (v === null || v === undefined || v === "") return null;
@@ -425,7 +441,7 @@ export async function saveMobilityProfile(
         majorSlug: payload.majorSlug !== undefined ? (payload.majorSlug || null) : base.majorSlug,
         minorSlug: payload.minorSlug !== undefined ? (payload.minorSlug || null) : base.minorSlug,
         entryTrack: payload.entryTrack ?? base.entryTrack,
-        isP2Pool: auto.isP2,
+        isP2Pool: isP2Cached,
         customAverages: {
             s1: payload.customAverages !== undefined ? cleanNum(payload.customAverages.s1) : base.customAverages.s1,
             s2: payload.customAverages !== undefined ? cleanNum(payload.customAverages.s2) : base.customAverages.s2,
@@ -461,7 +477,7 @@ export async function saveMobilityProfile(
         {upsert: true}
     );
 
-    return serializeProfile(updatedDoc, auto.isP2);
+    return serializeProfile(updatedDoc, isP2Cached);
 }
 
 export async function getMobilityOverviewForUser(userId: string): Promise<MobilityOverviewResponse> {
@@ -517,10 +533,11 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
             minorCounts.set(prof.minorSlug, (minorCounts.get(prof.minorSlug) ?? 0) + 1);
         }
 
-        // Only P2 CLASSIQUE students with at least 1 wish and a computable score enter the live S5 pool
+        // Only current-year P2 CLASSIQUE students with at least 1 wish and a verified/detected score enter the live S5 pool.
+        // Never use personal customAverages simulations in the collective Live Pool!
         if (isInP2Pool && prof.orientation === "CLASSIQUE" && prof.wishes.length > 0) {
-            const effAvg = resolveEffectiveAverages(prof, auto);
-            const {score} = computeAcademicScore(prof.entryTrack, effAvg);
+            const verifiedAverages = {s1: auto.s1, s2: auto.s2, s3: auto.s3};
+            const {score} = computeAcademicScore(prof.entryTrack, verifiedAverages);
             if (score !== null) {
                 liveCandidates.push({
                     userId: uid,
@@ -531,6 +548,8 @@ export async function getMobilityOverviewForUser(userId: string): Promise<Mobili
                     passportExpiry: prof.passportExpiry,
                     financialCapacityEur: prof.financialCapacityEur,
                     medicalOk: prof.medicalOk,
+                    englishTest: prof.englishTest,
+                    englishScore: prof.englishScore,
                 });
             }
         }

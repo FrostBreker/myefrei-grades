@@ -1,11 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
     Select,
     SelectContent,
@@ -23,6 +33,74 @@ import {
 } from "@/components/ui/table";
 import { Loader2, Plus, Trash2, Trophy, Upload } from "lucide-react";
 import { OfficialRankingCohortStats } from "@lib/grades/types";
+import { getCurrentAcademicYear } from "@lib/grades/utils";
+import { toast } from "@components/ui/ToastProvider";
+
+interface PreviewRow {
+    studentNumber: string;
+    annualAverage: number | null;
+    officialRank: number | null;
+    juryDecision: string;
+    nextProgram: string;
+}
+
+function parsePreviewNumber(val: unknown): number | null {
+    if (val === null || val === undefined || val === "") return null;
+    const cleaned = String(val).trim().replace(",", ".");
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : null;
+}
+
+function parseRawPreview(rawText: string): { rows: PreviewRow[]; error: string | null } {
+    const trimmed = rawText.trim();
+    if (!trimmed) return { rows: [], error: null };
+
+    if (trimmed.startsWith("[")) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (!Array.isArray(parsed)) {
+                return { rows: [], error: "Format JSON invalide : tableau attendu" };
+            }
+            const rows: PreviewRow[] = parsed
+                .map((item: Record<string, unknown>) => ({
+                    studentNumber: String(item.studentNumber ?? item.numeroEtudiant ?? item.id ?? "").trim(),
+                    annualAverage: parsePreviewNumber(item.annualAverage ?? item.moyenne ?? item.average),
+                    officialRank: parsePreviewNumber(item.officialRank ?? item.rang ?? item.rank),
+                    juryDecision: String(item.juryDecision ?? item.decision ?? "").trim(),
+                    nextProgram: String(item.nextProgram ?? item.programme ?? item.program ?? "").trim(),
+                }))
+                .filter((r) => r.studentNumber.length > 0);
+            return { rows, error: null };
+        } catch {
+            return { rows: [], error: "JSON invalide : vérifie la syntaxe avant d'importer." };
+        }
+    }
+
+    const lines = trimmed
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+    if (lines.length === 0) return { rows: [], error: null };
+
+    const sample = lines.slice(0, 5).join("\n");
+    const delimiter = sample.includes("\t") ? "\t" : sample.includes(";") ? ";" : ",";
+
+    const rows: PreviewRow[] = [];
+    for (let i = 0; i < lines.length; i++) {
+        const cols = lines[i].split(delimiter).map((c) => c.trim().replace(/^["']|["']$/g, ""));
+        const firstCol = cols[0] || "";
+        if (i === 0 && !/^\d{4,}$/.test(firstCol)) continue;
+        if (!firstCol) continue;
+        rows.push({
+            studentNumber: firstCol,
+            annualAverage: parsePreviewNumber(cols[1]),
+            officialRank: parsePreviewNumber(cols[2]),
+            juryDecision: cols[3] || "",
+            nextProgram: cols[4] || "",
+        });
+    }
+    return { rows, error: null };
+}
 
 interface CohortSummary {
     _id: string;
@@ -42,10 +120,13 @@ export default function AdminOfficialRankingsPage() {
 
     const [cursus, setCursus] = useState("PGE");
     const [filiere, setFiliere] = useState("P1");
-    const [academicYear, setAcademicYear] = useState("2025-2026");
+    const [academicYear, setAcademicYear] = useState(() => getCurrentAcademicYear());
     const [label, setLabel] = useState("");
     const [source, setSource] = useState("");
     const [rawData, setRawData] = useState("");
+    const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
+
+    const preview = useMemo(() => parseRawPreview(rawData), [rawData]);
 
     const loadCohorts = useCallback(async () => {
         try {
@@ -81,7 +162,11 @@ export default function AdminOfficialRankingsPage() {
 
     const handleImport = async () => {
         if (!cursus || !filiere || !academicYear || !rawData.trim()) {
-            alert("Veuillez remplir le cursus, la filière, l'année et coller les données du classement.");
+            toast.error("Veuillez remplir le cursus, la filière, l'année et coller les données du classement.");
+            return;
+        }
+        if (preview.error) {
+            toast.error(preview.error);
             return;
         }
 
@@ -101,36 +186,40 @@ export default function AdminOfficialRankingsPage() {
             });
             const data = await res.json();
             if (data.success) {
-                alert(`✅ Classement importé avec succès (${data.importedCount} étudiants) !`);
+                toast.success(`Classement importé avec succès (${data.importedCount} étudiants) !`);
                 setRawData("");
                 setLabel("");
                 setSource("");
                 await loadCohorts();
             } else {
-                alert(`❌ Erreur : ${data.error}`);
+                toast.error(data.error || "Erreur lors de l'import");
             }
         } catch (err) {
             console.error("Error importing ranking:", err);
-            alert("❌ Erreur lors de l'import");
+            toast.error("Erreur lors de l'import");
         } finally {
             setSubmitting(false);
         }
     };
 
-    const handleDelete = async (id: string, cohortLabel: string) => {
-        if (!confirm(`Supprimer le classement officiel "${cohortLabel}" ?`)) return;
+    const confirmDelete = async () => {
+        if (!deleteTarget) return;
         try {
-            const res = await fetch(`/api/admin/official-rankings?id=${id}`, {
+            const res = await fetch(`/api/admin/official-rankings?id=${deleteTarget.id}`, {
                 method: "DELETE"
             });
             const data = await res.json();
             if (data.success) {
+                toast.success(`Classement "${deleteTarget.label}" supprimé.`);
                 await loadCohorts();
             } else {
-                alert(`❌ Erreur : ${data.error}`);
+                toast.error(data.error || "Erreur lors de la suppression");
             }
         } catch (err) {
             console.error("Error deleting ranking:", err);
+            toast.error("Erreur lors de la suppression");
+        } finally {
+            setDeleteTarget(null);
         }
     };
 
@@ -231,9 +320,66 @@ export default function AdminOfficialRankingsPage() {
                             />
                         </div>
 
+                        {preview.error && (
+                            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                                {preview.error}
+                            </div>
+                        )}
+
+                        {preview.rows.length > 0 && !preview.error && (
+                            <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold">
+                                        Aperçu avant import ({preview.rows.length} ligne{preview.rows.length > 1 ? "s" : ""} détectée{preview.rows.length > 1 ? "s" : ""})
+                                    </span>
+                                    <div className="flex flex-wrap gap-2 text-muted-foreground">
+                                        <span>
+                                            Avec moyenne :{" "}
+                                            <strong>{preview.rows.filter((r) => r.annualAverage !== null).length}</strong>
+                                        </span>
+                                        <span>
+                                            Avec rang :{" "}
+                                            <strong>{preview.rows.filter((r) => r.officialRank !== null).length}</strong>
+                                        </span>
+                                    </div>
+                                </div>
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-xs">
+                                        <thead>
+                                            <tr className="border-b text-left text-muted-foreground">
+                                                <th className="py-1 pr-2">N° Étudiant</th>
+                                                <th className="py-1 px-2">Moyenne</th>
+                                                <th className="py-1 px-2">Rang</th>
+                                                <th className="py-1 px-2">Décision</th>
+                                                <th className="py-1 pl-2">Programme</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-border/50 font-mono">
+                                            {preview.rows.slice(0, 5).map((row, idx) => (
+                                                <tr key={`${row.studentNumber}-${idx}`}>
+                                                    <td className="py-1 pr-2">{row.studentNumber}</td>
+                                                    <td className="py-1 px-2">
+                                                        {row.annualAverage !== null ? row.annualAverage.toFixed(2) : "—"}
+                                                    </td>
+                                                    <td className="py-1 px-2">{row.officialRank ?? "—"}</td>
+                                                    <td className="py-1 px-2 font-sans">{row.juryDecision || "—"}</td>
+                                                    <td className="py-1 pl-2 font-sans">{row.nextProgram || "—"}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                {preview.rows.length > 5 && (
+                                    <p className="text-[11px] text-muted-foreground">
+                                        … et {preview.rows.length - 5} autre{preview.rows.length - 5 > 1 ? "s" : ""} ligne{preview.rows.length - 5 > 1 ? "s" : ""}.
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
                         <Button
                             onClick={handleImport}
-                            disabled={submitting || !rawData.trim()}
+                            disabled={submitting || !rawData.trim() || Boolean(preview.error)}
                             className="cursor-pointer"
                         >
                             {submitting ? (
@@ -304,7 +450,7 @@ export default function AdminOfficialRankingsPage() {
                                                 <Button
                                                     variant="ghost"
                                                     size="icon"
-                                                    onClick={() => handleDelete(c._id, c.label)}
+                                                    onClick={() => setDeleteTarget({ id: c._id, label: c.label })}
                                                     className="cursor-pointer"
                                                     title="Supprimer"
                                                 >
@@ -318,6 +464,25 @@ export default function AdminOfficialRankingsPage() {
                         )}
                     </CardContent>
                 </Card>
+                <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>Supprimer ce classement officiel ?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                                Le classement &laquo;&nbsp;{deleteTarget?.label}&nbsp;&raquo; sera définitivement supprimé. Cette action est irréversible.
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel className="cursor-pointer">Annuler</AlertDialogCancel>
+                            <AlertDialogAction
+                                onClick={() => void confirmDelete()}
+                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer"
+                            >
+                                Supprimer
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             </div>
         </div>
     );

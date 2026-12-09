@@ -1,9 +1,7 @@
-"use client";
-
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Home, ArrowLeft, Search } from "lucide-react";
+import { Home, FileText, Search } from "lucide-react";
 
 export default function NotFound() {
     return (
@@ -38,15 +36,15 @@ export default function NotFound() {
                         <ul className="text-sm text-left space-y-2 max-w-md mx-auto">
                             <li className="flex items-start gap-2">
                                 <span className="text-primary">•</span>
-                                <span>Vérifier l&apos;URL que vous avez saisie</span>
+                                <span>Vérifier l&apos;URL que tu as saisie</span>
                             </li>
                             <li className="flex items-start gap-2">
                                 <span className="text-primary">•</span>
-                                <span>Retourner à la page d&apos;accueil</span>
+                                <span>Retourner à la page d&apos;accueil ou à tes notes</span>
                             </li>
                             <li className="flex items-start gap-2">
                                 <span className="text-primary">•</span>
-                                <span>Utiliser le menu de navigation</span>
+                                <span>Utiliser le menu de navigation en haut</span>
                             </li>
                         </ul>
                     </CardContent>
@@ -60,9 +58,11 @@ export default function NotFound() {
                             Retour à l&apos;accueil
                         </Link>
                     </Button>
-                    <Button size="lg" variant="outline" onClick={() => window.history.back()} className="gap-2 cursor-pointer">
-                        <ArrowLeft className="h-5 w-5" />
-                        Page précédente
+                    <Button size="lg" variant="outline" asChild className="gap-2">
+                        <Link href="/grades">
+                            <FileText className="h-5 w-5" />
+                            Voir mes notes
+                        </Link>
                     </Button>
                 </div>
 
@@ -70,7 +70,7 @@ export default function NotFound() {
                 <p className="text-sm text-muted-foreground">
                     Besoin d&apos;aide ?{" "}
                     <a href="mailto:donatien.faraut@efrei.net" className="text-primary hover:underline">
-                        Contactez-nous
+                        Contacte-nous
                     </a>
                 </p>
             </div>

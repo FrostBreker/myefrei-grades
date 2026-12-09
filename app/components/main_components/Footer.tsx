@@ -39,6 +39,16 @@ export default function Footer() {
                                     Statistiques
                                 </Link>
                             </li>
+                            <li>
+                                <Link href="/mobility" className="text-muted-foreground hover:text-primary transition-colors">
+                                    Mobilité
+                                </Link>
+                            </li>
+                            <li>
+                                <Link href="/changelogs" className="text-muted-foreground hover:text-primary transition-colors">
+                                    Changelogs
+                                </Link>
+                            </li>
                         </ul>
                     </div>
 

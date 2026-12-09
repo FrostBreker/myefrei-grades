@@ -1,8 +1,6 @@
-import {getServerSession} from "next-auth";
-import {authOptions} from "@api/auth/[...nextauth]/route";
-import {redirect} from "next/navigation";
 import {Metadata} from "next";
 import MobilityPage from "@components/pages/MobilityPage";
+import {requireAuthenticatedUser} from "@lib/user/requireAuth";
 
 export const metadata: Metadata = {
     title: "Mobilité & Vœux ING1 - MyEFREI Grades",
@@ -10,10 +8,7 @@ export const metadata: Metadata = {
 };
 
 export default async function MobilityRoutePage() {
-    const session = await getServerSession(authOptions);
-    if (!session || !session.user?.email) {
-        redirect("/");
-    }
+    await requireAuthenticatedUser();
 
     return <MobilityPage/>;
 }

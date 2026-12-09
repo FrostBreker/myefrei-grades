@@ -16,6 +16,16 @@ import {Label} from "@/components/ui/label";
 import {Switch} from "@/components/ui/switch";
 import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs";
 import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
     Dialog,
     DialogContent,
     DialogDescription,
@@ -31,6 +41,9 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import {Globe, GraduationCap, Loader2, Pencil, Plus, RotateCcw, Trash2} from "lucide-react";
+import {toast} from "@components/ui/ToastProvider";
+
+const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const EMPTY_DESTINATION: MobilityDestination = {
     slug: "",
@@ -80,6 +93,13 @@ export default function AdminMobilityPage() {
     const [editingMajor, setEditingMajor] = useState<MobilityMajor | null>(null);
     const [isNewMajor, setIsNewMajor] = useState(false);
 
+    const [confirmAction, setConfirmAction] = useState<{
+        title: string;
+        description: string;
+        destructive?: boolean;
+        onConfirm: () => Promise<void>;
+    } | null>(null);
+
     useEffect(() => {
         let active = true;
         fetch("/api/admin/mobility")
@@ -106,115 +126,188 @@ export default function AdminMobilityPage() {
 
     const handleSaveDestination = async () => {
         if (!editingDest) return;
+        const trimmedSlug = editingDest.slug.trim();
+        if (!SLUG_REGEX.test(trimmedSlug)) {
+            const msg = "Le slug doit être en minuscules avec tirets uniquement (ex: canada-montreal).";
+            setError(msg);
+            toast.error(msg);
+            return;
+        }
+        if (editingDest.quotaMin < 0 || editingDest.quotaMax < 0 || editingDest.quotaMin > editingDest.quotaMax) {
+            const msg = "Le quota minimum doit être inférieur ou égal au quota maximum.";
+            setError(msg);
+            toast.error(msg);
+            return;
+        }
+        if (
+            editingDest.refRankMin > 0 &&
+            editingDest.refRankMax > 0 &&
+            editingDest.refRankMin > editingDest.refRankMax
+        ) {
+            const msg = "Le rang min. de référence doit être inférieur ou égal au rang max.";
+            setError(msg);
+            toast.error(msg);
+            return;
+        }
+
         setSaving(true);
         setError(null);
         try {
             const res = await fetch("/api/admin/mobility", {
                 method: "PUT",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify(editingDest),
+                body: JSON.stringify({...editingDest, slug: trimmedSlug}),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || "Erreur de sauvegarde");
             setDestinations(json.destinations);
             setEditingDest(null);
+            toast.success("Destination enregistrée !");
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Erreur");
+            const msg = err instanceof Error ? err.message : "Erreur";
+            setError(msg);
+            toast.error(msg);
         } finally {
             setSaving(false);
         }
     };
 
-    const handleDeleteDestination = async (slug: string) => {
-        if (!confirm(`Supprimer la destination "${slug}" ?`)) return;
-        setError(null);
-        try {
-            const res = await fetch(`/api/admin/mobility?slug=${encodeURIComponent(slug)}`, {
-                method: "DELETE",
-            });
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || "Erreur de suppression");
-            setDestinations(json.destinations);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Erreur");
-        }
+    const requestDeleteDestination = (slug: string) => {
+        setConfirmAction({
+            title: "Supprimer cette destination ?",
+            description: `La destination "${slug}" sera définitivement supprimée.`,
+            destructive: true,
+            onConfirm: async () => {
+                setError(null);
+                try {
+                    const res = await fetch(`/api/admin/mobility?slug=${encodeURIComponent(slug)}`, {
+                        method: "DELETE",
+                    });
+                    const json = await res.json();
+                    if (!res.ok) throw new Error(json.error || "Erreur de suppression");
+                    setDestinations(json.destinations);
+                    toast.success(`Destination "${slug}" supprimée.`);
+                } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Erreur";
+                    setError(msg);
+                    toast.error(msg);
+                }
+            },
+        });
     };
 
-    const handleResetDefaultDestinations = async () => {
-        if (!confirm("Réinitialiser les 10 destinations par défaut (2026-2027) ?")) return;
-        setSaving(true);
-        setError(null);
-        try {
-            const res = await fetch("/api/admin/mobility", {
-                method: "PUT",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({action: "reset"}),
-            });
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || "Erreur de réinitialisation");
-            setDestinations(json.destinations);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Erreur");
-        } finally {
-            setSaving(false);
-        }
+    const requestResetDefaultDestinations = () => {
+        setConfirmAction({
+            title: "Réinitialiser les destinations par défaut ?",
+            description: "Les 10 destinations par défaut (2026-2027) seront restaurées.",
+            destructive: false,
+            onConfirm: async () => {
+                setSaving(true);
+                setError(null);
+                try {
+                    const res = await fetch("/api/admin/mobility", {
+                        method: "PUT",
+                        headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify({action: "reset"}),
+                    });
+                    const json = await res.json();
+                    if (!res.ok) throw new Error(json.error || "Erreur de réinitialisation");
+                    setDestinations(json.destinations);
+                    toast.success("Destinations par défaut restaurées.");
+                } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Erreur";
+                    setError(msg);
+                    toast.error(msg);
+                } finally {
+                    setSaving(false);
+                }
+            },
+        });
     };
 
     const handleSaveMajor = async () => {
         if (!editingMajor) return;
+        const trimmedSlug = editingMajor.slug.trim();
+        if (!SLUG_REGEX.test(trimmedSlug)) {
+            const msg = "Le slug doit être en minuscules avec tirets uniquement (ex: fise-data-ia).";
+            setError(msg);
+            toast.error(msg);
+            return;
+        }
         setSaving(true);
         setError(null);
         try {
             const res = await fetch("/api/admin/mobility", {
                 method: "PUT",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({resource: "major", ...editingMajor}),
+                body: JSON.stringify({resource: "major", ...editingMajor, slug: trimmedSlug}),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || "Erreur de sauvegarde");
             setMajors(json.majors);
             setEditingMajor(null);
+            toast.success("Majeure enregistrée !");
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Erreur");
+            const msg = err instanceof Error ? err.message : "Erreur";
+            setError(msg);
+            toast.error(msg);
         } finally {
             setSaving(false);
         }
     };
 
-    const handleDeleteMajor = async (slug: string) => {
-        if (!confirm(`Supprimer la majeure "${slug}" ?`)) return;
-        setError(null);
-        try {
-            const res = await fetch(
-                `/api/admin/mobility?resource=major&slug=${encodeURIComponent(slug)}`,
-                {method: "DELETE"}
-            );
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || "Erreur de suppression");
-            setMajors(json.majors);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Erreur");
-        }
+    const requestDeleteMajor = (slug: string) => {
+        setConfirmAction({
+            title: "Supprimer cette majeure ?",
+            description: `La majeure "${slug}" sera définitivement supprimée.`,
+            destructive: true,
+            onConfirm: async () => {
+                setError(null);
+                try {
+                    const res = await fetch(
+                        `/api/admin/mobility?resource=major&slug=${encodeURIComponent(slug)}`,
+                        {method: "DELETE"}
+                    );
+                    const json = await res.json();
+                    if (!res.ok) throw new Error(json.error || "Erreur de suppression");
+                    setMajors(json.majors);
+                    toast.success(`Majeure "${slug}" supprimée.`);
+                } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Erreur";
+                    setError(msg);
+                    toast.error(msg);
+                }
+            },
+        });
     };
 
-    const handleResetDefaultMajors = async () => {
-        if (!confirm("Réinitialiser les 16 majeures par défaut (3 FISA I1 + 13 FISE I2) ?")) return;
-        setSaving(true);
-        setError(null);
-        try {
-            const res = await fetch("/api/admin/mobility", {
-                method: "PUT",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({resource: "major", action: "reset"}),
-            });
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || "Erreur de réinitialisation");
-            setMajors(json.majors);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Erreur");
-        } finally {
-            setSaving(false);
-        }
+    const requestResetDefaultMajors = () => {
+        setConfirmAction({
+            title: "Réinitialiser les majeures par défaut ?",
+            description: "Les 16 majeures par défaut (3 FISA I1 + 13 FISE I2) seront restaurées.",
+            destructive: false,
+            onConfirm: async () => {
+                setSaving(true);
+                setError(null);
+                try {
+                    const res = await fetch("/api/admin/mobility", {
+                        method: "PUT",
+                        headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify({resource: "major", action: "reset"}),
+                    });
+                    const json = await res.json();
+                    if (!res.ok) throw new Error(json.error || "Erreur de réinitialisation");
+                    setMajors(json.majors);
+                    toast.success("Majeures par défaut restaurées.");
+                } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Erreur";
+                    setError(msg);
+                    toast.error(msg);
+                } finally {
+                    setSaving(false);
+                }
+            },
+        });
     };
 
     return (
@@ -252,7 +345,7 @@ export default function AdminMobilityPage() {
                             <Button
                                 variant="outline"
                                 size="sm"
-                                onClick={() => void handleResetDefaultDestinations()}
+                                onClick={requestResetDefaultDestinations}
                                 disabled={saving}
                                 className="gap-1.5 cursor-pointer"
                             >
@@ -348,7 +441,7 @@ export default function AdminMobilityPage() {
                                                             variant="ghost"
                                                             size="icon"
                                                             className="h-7 w-7 text-muted-foreground hover:text-destructive cursor-pointer"
-                                                            onClick={() => void handleDeleteDestination(dest.slug)}
+                                                            onClick={() => requestDeleteDestination(dest.slug)}
                                                         >
                                                             <Trash2 className="h-3.5 w-3.5"/>
                                                         </Button>
@@ -368,7 +461,7 @@ export default function AdminMobilityPage() {
                             <Button
                                 variant="outline"
                                 size="sm"
-                                onClick={() => void handleResetDefaultMajors()}
+                                onClick={requestResetDefaultMajors}
                                 disabled={saving}
                                 className="gap-1.5 cursor-pointer"
                             >
@@ -459,7 +552,7 @@ export default function AdminMobilityPage() {
                                                             variant="ghost"
                                                             size="icon"
                                                             className="h-7 w-7 text-muted-foreground hover:text-destructive cursor-pointer"
-                                                            onClick={() => void handleDeleteMajor(major.slug)}
+                                                            onClick={() => requestDeleteMajor(major.slug)}
                                                         >
                                                             <Trash2 className="h-3.5 w-3.5"/>
                                                         </Button>
@@ -586,6 +679,24 @@ export default function AdminMobilityPage() {
                                         type="number"
                                         value={editingDest.additionalCostEur}
                                         onChange={(e) => setEditingDest({...editingDest, additionalCostEur: Number(e.target.value)})}
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label className="text-xs">Rang min. référence (ex. 2029)</Label>
+                                    <Input
+                                        type="number"
+                                        min="1"
+                                        value={editingDest.refRankMin}
+                                        onChange={(e) => setEditingDest({...editingDest, refRankMin: Number(e.target.value)})}
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label className="text-xs">Rang max. référence (ex. 2029)</Label>
+                                    <Input
+                                        type="number"
+                                        min="1"
+                                        value={editingDest.refRankMax}
+                                        onChange={(e) => setEditingDest({...editingDest, refRankMax: Number(e.target.value)})}
                                     />
                                 </div>
                                 <div className="space-y-1">
@@ -769,6 +880,35 @@ export default function AdminMobilityPage() {
                         </DialogFooter>
                     </DialogContent>
                 </Dialog>
+                {/* Confirmation AlertDialog */}
+                <AlertDialog
+                    open={confirmAction !== null}
+                    onOpenChange={(open) => !open && setConfirmAction(null)}
+                >
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>{confirmAction?.title}</AlertDialogTitle>
+                            <AlertDialogDescription>{confirmAction?.description}</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel className="cursor-pointer">Annuler</AlertDialogCancel>
+                            <AlertDialogAction
+                                onClick={() => {
+                                    const fn = confirmAction?.onConfirm;
+                                    setConfirmAction(null);
+                                    if (fn) void fn();
+                                }}
+                                className={
+                                    confirmAction?.destructive
+                                        ? "bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer"
+                                        : "cursor-pointer"
+                                }
+                            >
+                                Confirmer
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             </div>
         </div>
     );

@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import {usePathname} from "next/navigation";
 import {useSession, signIn, signOut} from "next-auth/react";
+import {useTheme} from "next-themes";
 import {Fragment, useState, useEffect} from "react";
 import {
     DropdownMenu,
@@ -20,8 +22,23 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import {Button} from "@/components/ui/button";
-import {GraduationCap, Home, FileText, BarChart3, Menu, Shield, ShieldAlert, ShieldCheck, Users, History, Trophy, Globe} from "lucide-react";
-import {useIsAdmin} from "@lib/hooks/useIsAdmin";
+import {
+    GraduationCap,
+    Home,
+    FileText,
+    BarChart3,
+    Menu,
+    Shield,
+    ShieldAlert,
+    ShieldCheck,
+    Users,
+    History,
+    Trophy,
+    Globe,
+    Sun,
+    Moon,
+    LogOut,
+} from "lucide-react";
 import {useGovernanceAccess} from "@lib/hooks/useGovernanceAccess";
 
 interface UserProfile {
@@ -30,12 +47,24 @@ interface UserProfile {
 }
 
 function Navbar() {
+    const pathname = usePathname();
     const {data: session, status} = useSession();
-    const {isAdmin} = useIsAdmin();
+    const {resolvedTheme, setTheme} = useTheme();
     const governance = useGovernanceAccess();
+    const isAdmin = governance.isAdmin;
     const user = session?.user;
     const [isOpen, setIsOpen] = useState(false);
     const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+    const isRouteActive = (href: string) => {
+        if (!pathname) return false;
+        if (href === "/") return pathname === "/";
+        return pathname === href || pathname.startsWith(`${href}/`);
+    };
+
+    const toggleTheme = () => {
+        setTheme(resolvedTheme === "dark" ? "light" : "dark");
+    };
 
     // Fetch user profile to get firstName and lastName
     useEffect(() => {
@@ -79,9 +108,13 @@ function Navbar() {
 
     const navigationLinks = [
         {href: "/", label: "Accueil", icon: Home, badge: 0},
-        {href: "/grades", label: "Notes", icon: FileText, badge: 0},
-        {href: "/statistics", label: "Statistiques", icon: BarChart3, badge: 0},
-        {href: "/mobility", label: "Mobilité", icon: Globe, badge: 0},
+        ...(user
+            ? [
+                  {href: "/grades", label: "Notes", icon: FileText, badge: 0},
+                  {href: "/statistics", label: "Statistiques", icon: BarChart3, badge: 0},
+                  {href: "/mobility", label: "Mobilité", icon: Globe, badge: 0},
+              ]
+            : []),
         ...(governance.hasAnyGovernanceRole
             ? [
                   {
@@ -109,11 +142,17 @@ function Navbar() {
                 <div className="hidden md:flex items-center gap-6">
                     {navigationLinks.map((link) => {
                         const Icon = link.icon;
+                        const active = isRouteActive(link.href);
                         return (
                             <Link
                                 key={link.href}
                                 href={link.href}
-                                className="flex items-center gap-2 text-sm font-medium transition-colors hover:text-primary"
+                                aria-current={active ? "page" : undefined}
+                                className={`flex items-center gap-2 text-sm font-medium transition-colors hover:text-primary ${
+                                    active
+                                        ? "text-primary font-semibold"
+                                        : "text-muted-foreground"
+                                }`}
                             >
                                 <Icon className="h-4 w-4"/>
                                 {link.label}
@@ -127,8 +166,21 @@ function Navbar() {
                     })}
                 </div>
 
-                {/* Right - User Dropdown Menu and Mobile Menu */}
+                {/* Right - Theme toggle, User Dropdown Menu and Mobile Menu */}
                 <div className="flex items-center gap-2">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={toggleTheme}
+                        className="h-9 w-9 cursor-pointer"
+                        title="Changer le thème (clair / sombre)"
+                        aria-label="Changer le thème"
+                    >
+                        <Sun className="h-5 w-5 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0"/>
+                        <Moon className="absolute h-5 w-5 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100"/>
+                        <span className="sr-only">Changer le thème</span>
+                    </Button>
                     {/* Mobile Menu Button */}
                     <Sheet open={isOpen} onOpenChange={setIsOpen}>
                         <SheetTrigger asChild className="md:hidden">
@@ -177,15 +229,24 @@ function Navbar() {
                                 {/* Navigation Links */}
                                 {navigationLinks.map((link) => {
                                     const Icon = link.icon;
+                                    const active = isRouteActive(link.href);
                                     return (
                                         <Link
                                             key={link.href}
                                             href={link.href}
                                             onClick={() => setIsOpen(false)}
-                                            className="flex items-center gap-3 text-base font-medium transition-colors hover:text-primary p-2 rounded-md hover:bg-accent"
+                                            aria-current={active ? "page" : undefined}
+                                            className={`flex items-center gap-3 text-base font-medium transition-colors hover:text-primary p-2 rounded-md hover:bg-accent ${
+                                                active ? "bg-accent text-primary font-semibold" : ""
+                                            }`}
                                         >
                                             <Icon className="h-5 w-5"/>
-                                            {link.label}
+                                            <span>{link.label}</span>
+                                            {link.badge > 0 && (
+                                                <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-xs font-semibold text-destructive-foreground">
+                                                    {link.badge}
+                                                </span>
+                                            )}
                                         </Link>
                                     );
                                 })}
@@ -193,7 +254,10 @@ function Navbar() {
                                     key={"/changelogs"}
                                     href={"/changelogs"}
                                     onClick={() => setIsOpen(false)}
-                                    className="flex items-center gap-3 text-base font-medium transition-colors hover:text-primary p-2 rounded-md hover:bg-accent"
+                                    aria-current={isRouteActive("/changelogs") ? "page" : undefined}
+                                    className={`flex items-center gap-3 text-base font-medium transition-colors hover:text-primary p-2 rounded-md hover:bg-accent ${
+                                        isRouteActive("/changelogs") ? "bg-accent text-primary font-semibold" : ""
+                                    }`}
                                 >
                                     <History className="h-5 w-5"/>
                                     Changelogs
@@ -402,10 +466,12 @@ function Navbar() {
                                         <Link href="/settings">Paramètres</Link>
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator/>
-                                    <DropdownMenuItem className="text-red-600 p-0">
-                                        <Button variant="ghost" onClick={() => signOut()} className="w-full text-left cursor-pointer h-8">
-                                            Se déconnecter
-                                        </Button>
+                                    <DropdownMenuItem
+                                        onClick={() => signOut()}
+                                        className="text-red-600 focus:text-red-600 cursor-pointer flex items-center gap-2"
+                                    >
+                                        <LogOut className="h-4 w-4"/>
+                                        Se déconnecter
                                     </DropdownMenuItem>
                                 </DropdownMenuContent>
                             </DropdownMenu>

@@ -5,6 +5,15 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
 import {
     Select,
     SelectContent,
@@ -24,7 +33,9 @@ import {
     AlertTriangle,
     Ban,
     CheckCircle2,
+    Eye,
     Flag,
+    Info,
     Loader2,
     RefreshCw,
     RotateCcw,
@@ -33,7 +44,9 @@ import {
     ShieldCheck,
 } from "lucide-react";
 import { UserRankingStatus } from "@lib/user/types";
+import { UE } from "@lib/grades/types";
 import { getDisplaySemesterShortLabel } from "@lib/grades/utils";
+import { toast } from "@components/ui/ToastProvider";
 
 interface ModerationItem {
     semesterId: string;
@@ -62,6 +75,7 @@ interface ModerationItem {
     reasons: string[];
     reportCount: number;
     reportReasons: string[];
+    ues?: UE[];
 }
 
 interface ModerationStats {
@@ -96,6 +110,8 @@ export default function AdminRankingModerationPage() {
     const [filiereFilter, setFiliereFilter] = useState<string>("all");
     const [searchQuery, setSearchQuery] = useState<string>("");
     const [reloadToken, setReloadToken] = useState<number>(0);
+    const [inspectingItem, setInspectingItem] = useState<ModerationItem | null>(null);
+    const [moderationNoteDraft, setModerationNoteDraft] = useState<string>("");
 
     useEffect(() => {
         let cancelled = false;
@@ -157,14 +173,27 @@ export default function AdminRankingModerationPage() {
         });
     }, [items, statusFilter, searchQuery]);
 
-    const handleModerate = async (userId: string, rankingStatus: UserRankingStatus) => {
+    const openInspectDialog = (item: ModerationItem) => {
+        setInspectingItem(item);
+        setModerationNoteDraft(item.moderationNote || "");
+    };
+
+    const handleModerate = async (
+        userId: string,
+        rankingStatus: UserRankingStatus,
+        moderationNote?: string
+    ) => {
         setUpdatingUserId(userId);
         setBannerMessage(null);
         try {
             const res = await fetch("/api/admin/ranking-moderation", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ userId, rankingStatus }),
+                body: JSON.stringify({
+                    userId,
+                    rankingStatus,
+                    moderationNote: moderationNote !== undefined ? moderationNote : undefined,
+                }),
             });
             const data = await res.json();
             if (res.ok && data.success) {
@@ -174,13 +203,19 @@ export default function AdminRankingModerationPage() {
                         : rankingStatus === "excluded"
                             ? "Profil exclu des classements"
                             : "Statut réinitialisé";
-                setBannerMessage(`${label} (${data.recalculatedCount} classement(s) recalculé(s)).`);
+                const msg = `${label} (${data.recalculatedCount} classement(s) recalculé(s)).`;
+                setBannerMessage(msg);
+                toast.success(msg);
+                setInspectingItem(null);
                 setReloadToken((t) => t + 1);
             } else {
-                setBannerMessage(`Erreur : ${data.error || "Impossible de mettre à jour"}`);
+                const errMsg = `Erreur : ${data.error || "Impossible de mettre à jour"}`;
+                setBannerMessage(errMsg);
+                toast.error(errMsg);
             }
         } catch {
             setBannerMessage("Erreur réseau lors de la mise à jour.");
+            toast.error("Erreur réseau lors de la mise à jour.");
         } finally {
             setUpdatingUserId(null);
         }
@@ -469,15 +504,30 @@ export default function AdminRankingModerationPage() {
                                                                 Signalement : {item.reportReasons.join(" / ")}
                                                             </div>
                                                         )}
+                                                        {item.moderationNote && (
+                                                            <div className="text-xs text-muted-foreground italic mt-0.5">
+                                                                Note admin : {item.moderationNote}
+                                                            </div>
+                                                        )}
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <div className="inline-flex items-center gap-1.5">
+                                                            <Button
+                                                                size="sm"
+                                                                variant="outline"
+                                                                onClick={() => openInspectDialog(item)}
+                                                                title="Inspecter les détails et modérer avec note"
+                                                                className="h-8 px-2 text-xs cursor-pointer"
+                                                            >
+                                                                <Eye className="h-3.5 w-3.5 mr-1" />
+                                                                Inspecter
+                                                            </Button>
                                                             {item.rankingStatus !== "verified" && (
                                                                 <Button
                                                                     size="sm"
                                                                     variant="outline"
                                                                     disabled={isBusy}
-                                                                    onClick={() => handleModerate(item.userId, "verified")}
+                                                                    onClick={() => handleModerate(item.userId, "verified", item.moderationNote)}
                                                                     title="Marquer comme profil vérifié (bypass détection auto)"
                                                                     className="h-8 px-2 text-xs cursor-pointer"
                                                                 >
@@ -494,7 +544,7 @@ export default function AdminRankingModerationPage() {
                                                                     size="sm"
                                                                     variant="destructive"
                                                                     disabled={isBusy}
-                                                                    onClick={() => handleModerate(item.userId, "excluded")}
+                                                                    onClick={() => handleModerate(item.userId, "excluded", item.moderationNote)}
                                                                     title="Exclure des classements publics"
                                                                     className="h-8 px-2 text-xs cursor-pointer"
                                                                 >
@@ -507,7 +557,7 @@ export default function AdminRankingModerationPage() {
                                                                     size="sm"
                                                                     variant="ghost"
                                                                     disabled={isBusy}
-                                                                    onClick={() => handleModerate(item.userId, "normal")}
+                                                                    onClick={() => handleModerate(item.userId, "normal", item.moderationNote)}
                                                                     title="Remettre en statut normal"
                                                                     className="h-8 px-2 text-xs cursor-pointer"
                                                                 >
@@ -525,6 +575,186 @@ export default function AdminRankingModerationPage() {
                         )}
                     </CardContent>
                 </Card>
+                {/* Inspection & Moderation Note Dialog */}
+                <Dialog open={inspectingItem !== null} onOpenChange={(open) => !open && setInspectingItem(null)}>
+                    <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+                        {inspectingItem && (
+                            <>
+                                <DialogHeader>
+                                    <DialogTitle className="flex items-center gap-2 flex-wrap">
+                                        <span>
+                                            {`${inspectingItem.firstName} ${inspectingItem.lastName}`.trim() || inspectingItem.email}
+                                        </span>
+                                        {renderStatusBadge(inspectingItem)}
+                                    </DialogTitle>
+                                    <DialogDescription>
+                                        {inspectingItem.email}
+                                        {inspectingItem.studentNumber ? ` · #${inspectingItem.studentNumber}` : ""} ·{" "}
+                                        {inspectingItem.cursus} {inspectingItem.filiere} {inspectingItem.groupe} ·{" "}
+                                        {getDisplaySemesterShortLabel(inspectingItem.filiere, inspectingItem.semester)} ({inspectingItem.academicYear})
+                                    </DialogDescription>
+                                </DialogHeader>
+
+                                <div className="space-y-4 py-2 text-sm">
+                                    {/* Key metrics */}
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                                        <div className="rounded-lg bg-muted/50 p-2.5">
+                                            <div className="text-[11px] text-muted-foreground">Moyenne</div>
+                                            <div className="font-mono font-bold text-base">
+                                                {inspectingItem.average.toFixed(2)}/20
+                                            </div>
+                                        </div>
+                                        <div className="rounded-lg bg-muted/50 p-2.5">
+                                            <div className="text-[11px] text-muted-foreground">Complétion</div>
+                                            <div className="font-bold text-base">{inspectingItem.completionRate}%</div>
+                                            <div className="text-[10px] text-muted-foreground">
+                                                {inspectingItem.filledActiveGrades}/{inspectingItem.totalActiveGrades} actives
+                                            </div>
+                                        </div>
+                                        <div className="rounded-lg bg-muted/50 p-2.5">
+                                            <div className="text-[11px] text-muted-foreground">Score anomalie</div>
+                                            <div className="font-bold text-base">{inspectingItem.anomalyScore}</div>
+                                        </div>
+                                        <div className="rounded-lg bg-muted/50 p-2.5">
+                                            <div className="text-[11px] text-muted-foreground">Signalements</div>
+                                            <div className="font-bold text-base">{inspectingItem.reportCount}</div>
+                                        </div>
+                                    </div>
+
+                                    {/* Auto-detection & community reports */}
+                                    {(inspectingItem.reasons.length > 0 || inspectingItem.reportReasons.length > 0) && (
+                                        <div className="rounded-lg border p-3 space-y-2 text-xs">
+                                            {inspectingItem.reasons.length > 0 && (
+                                                <div>
+                                                    <div className="font-semibold mb-1">Alertes automatiques :</div>
+                                                    <ul className="list-disc ml-4 space-y-0.5 text-muted-foreground">
+                                                        {inspectingItem.reasons.map((r, i) => (
+                                                            <li key={i}>{r}</li>
+                                                        ))}
+                                                    </ul>
+                                                </div>
+                                            )}
+                                            {inspectingItem.reportReasons.length > 0 && (
+                                                <div>
+                                                    <div className="font-semibold text-amber-600 dark:text-amber-400 mb-1">
+                                                        Motifs de signalement :
+                                                    </div>
+                                                    <ul className="list-disc ml-4 space-y-0.5 text-amber-600 dark:text-amber-400">
+                                                        {inspectingItem.reportReasons.map((r, i) => (
+                                                            <li key={i}>{r}</li>
+                                                        ))}
+                                                    </ul>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* Detailed UE / module grades when available */}
+                                    {inspectingItem.ues && inspectingItem.ues.length > 0 && (
+                                        <div className="space-y-2">
+                                            <Label className="text-xs font-semibold">Détail des UEs &amp; Modules</Label>
+                                            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                                                {inspectingItem.ues.map((ue) => (
+                                                    <div key={ue.id} className="rounded-md border p-2.5 text-xs space-y-1.5">
+                                                        <div className="flex items-center justify-between font-semibold">
+                                                            <span>{ue.name}</span>
+                                                            <span className="font-mono">
+                                                                {typeof ue.average === "number" ? `${ue.average.toFixed(2)}/20` : "—"}
+                                                            </span>
+                                                        </div>
+                                                        <div className="divide-y divide-border/50">
+                                                            {ue.modules.map((mod) => (
+                                                                <div key={mod.id} className="py-1 flex items-center justify-between gap-2 text-muted-foreground">
+                                                                    <span className="truncate">{mod.name}</span>
+                                                                    <span className="font-mono shrink-0 text-foreground">
+                                                                        {typeof mod.average === "number" ? `${mod.average.toFixed(2)}/20` : "—"}
+                                                                    </span>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Account-scope notice */}
+                                    <div className="rounded-lg bg-muted/40 border border-border/60 p-3 text-xs text-muted-foreground flex items-start gap-2">
+                                        <Info className="h-4 w-4 shrink-0 mt-0.5 text-primary" />
+                                        <span>
+                                            <strong>Portée du statut :</strong> Le statut de modération (<code>rankingStatus</code>) s&apos;applique à l&apos;ensemble du <strong>compte utilisateur</strong> et impacte tous ses semestres dans les classements publics.
+                                        </span>
+                                    </div>
+
+                                    {/* Moderation note input */}
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="moderation-note" className="text-xs font-semibold">
+                                            Note de modération interne (max 300 car.)
+                                        </Label>
+                                        <textarea
+                                            id="moderation-note"
+                                            rows={3}
+                                            maxLength={300}
+                                            value={moderationNoteDraft}
+                                            onChange={(e) => setModerationNoteDraft(e.target.value)}
+                                            placeholder="Ex: Relevé officiel vérifié par mail, ou notes incohérentes confirmées..."
+                                            className="w-full rounded-md border bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
+                                        />
+                                    </div>
+                                </div>
+
+                                <DialogFooter className="flex-wrap gap-2">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => setInspectingItem(null)}
+                                        className="cursor-pointer"
+                                    >
+                                        Fermer
+                                    </Button>
+                                    {inspectingItem.rankingStatus !== "normal" && (
+                                        <Button
+                                            type="button"
+                                            variant="secondary"
+                                            disabled={updatingUserId === inspectingItem.userId}
+                                            onClick={() =>
+                                                void handleModerate(inspectingItem.userId, "normal", moderationNoteDraft)
+                                            }
+                                            className="cursor-pointer"
+                                        >
+                                            <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                                            Remettre normal
+                                        </Button>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        disabled={updatingUserId === inspectingItem.userId}
+                                        onClick={() =>
+                                            void handleModerate(inspectingItem.userId, "verified", moderationNoteDraft)
+                                        }
+                                        className="cursor-pointer"
+                                    >
+                                        <ShieldCheck className="h-3.5 w-3.5 mr-1.5 text-blue-600" />
+                                        Marquer vérifié
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        variant="destructive"
+                                        disabled={updatingUserId === inspectingItem.userId}
+                                        onClick={() =>
+                                            void handleModerate(inspectingItem.userId, "excluded", moderationNoteDraft)
+                                        }
+                                        className="cursor-pointer"
+                                    >
+                                        <Ban className="h-3.5 w-3.5 mr-1.5" />
+                                        Exclure
+                                    </Button>
+                                </DialogFooter>
+                            </>
+                        )}
+                    </DialogContent>
+                </Dialog>
             </div>
         </div>
     );

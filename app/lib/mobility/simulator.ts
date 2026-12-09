@@ -56,12 +56,43 @@ export function computeAcademicScore(
     };
 }
 
+function parseEnglishThresholds(requirement: string): {
+    isRequired: boolean;
+    isHighLevel: boolean;
+    acceptedTests: ("TOEIC" | "IELTS" | "TOEFL")[];
+    thresholds: Partial<Record<"TOEIC" | "IELTS" | "TOEFL", number>>;
+} {
+    const text = requirement || "";
+    const thresholds: Partial<Record<"TOEIC" | "IELTS" | "TOEFL", number>> = {};
+
+    const toeicMatch = text.match(/toeic[^0-9]{0,12}(\d{3})/i);
+    if (toeicMatch) thresholds.TOEIC = Number(toeicMatch[1]);
+
+    const ieltsMatch = text.match(/ielts[^0-9]{0,12}(\d(?:[.,]\d)?)/i);
+    if (ieltsMatch) thresholds.IELTS = Number(ieltsMatch[1].replace(",", "."));
+
+    const toeflMatch = text.match(/toefl[^0-9]{0,12}(\d{2,3})/i);
+    if (toeflMatch) thresholds.TOEFL = Number(toeflMatch[1]);
+
+    const acceptedTests: ("TOEIC" | "IELTS" | "TOEFL")[] = [];
+    if (/toeic/i.test(text)) acceptedTests.push("TOEIC");
+    if (/ielts/i.test(text)) acceptedTests.push("IELTS");
+    if (/toefl/i.test(text)) acceptedTests.push("TOEFL");
+
+    const hasExplicitThreshold = Object.keys(thresholds).length > 0;
+    const isRequired = hasExplicitThreshold || /requis|obligatoire|exig[eé]|minimum/i.test(text);
+    const isHighLevel = /[eé]lev[eé]|c1/i.test(text);
+
+    return {isRequired, isHighLevel, acceptedTests, thresholds};
+}
+
 export function checkDestinationEligibility(
     dest: MobilityDestination,
     profile: Pick<
         MobilityProfile,
         "hasValidPassport" | "passportExpiry" | "financialCapacityEur" | "medicalOk"
-    >
+    > &
+        Partial<Pick<MobilityProfile, "englishTest" | "englishScore">>
 ): DestinationEligibilityResult {
     const blockingReasons: string[] = [];
     const warningReasons: string[] = [];
@@ -100,6 +131,51 @@ export function checkDestinationEligibility(
     // Medical exam check
     if (dest.medicalExamRequired && !profile.medicalOk) {
         blockingReasons.push("Visite médicale éliminatoire requise");
+    }
+
+    // English test & score check
+    if (dest.englishRequirement) {
+        const {isRequired, isHighLevel, acceptedTests, thresholds} = parseEnglishThresholds(
+            dest.englishRequirement
+        );
+        const test = profile.englishTest ?? "NONE";
+        const score =
+            typeof profile.englishScore === "number" && Number.isFinite(profile.englishScore)
+                ? profile.englishScore
+                : null;
+
+        const defaultMinByTest: Record<"TOEIC" | "IELTS" | "TOEFL", number> = isHighLevel
+            ? {TOEIC: 850, IELTS: 6.5, TOEFL: 85}
+            : {TOEIC: 785, IELTS: 6.0, TOEFL: 72};
+
+        if (isRequired) {
+            if (test === "NONE" || score === null) {
+                warningReasons.push(`Score anglais requis (${dest.englishRequirement}) — non renseigné`);
+            } else {
+                if (acceptedTests.length > 0 && !acceptedTests.includes(test)) {
+                    warningReasons.push(
+                        `Test ${test} potentiellement non accepté (requis : ${acceptedTests.join(" / ")})`
+                    );
+                }
+                const requiredMin = thresholds[test] ?? defaultMinByTest[test];
+                if (score < requiredMin) {
+                    blockingReasons.push(
+                        `Score ${test} insuffisant (${score} < ${requiredMin} requis)`
+                    );
+                }
+            }
+        } else if (test !== "NONE" && score !== null) {
+            const b2Min: Record<"TOEIC" | "IELTS" | "TOEFL", number> = {
+                TOEIC: 785,
+                IELTS: 5.5,
+                TOEFL: 72,
+            };
+            if (score < b2Min[test]) {
+                warningReasons.push(
+                    `Score ${test} (${score}) inférieur au niveau B2 recommandé (${b2Min[test]})`
+                );
+            }
+        }
     }
 
     if (blockingReasons.length > 0) {
@@ -251,6 +327,8 @@ export interface LiveCohortCandidate {
     passportExpiry: string | null;
     financialCapacityEur: number | null;
     medicalOk: boolean;
+    englishTest?: MobilityProfile["englishTest"];
+    englishScore?: number | null;
 }
 
 export interface LiveCohortSimulationResult {

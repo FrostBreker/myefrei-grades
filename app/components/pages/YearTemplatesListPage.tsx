@@ -1,9 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
 import {
     Table,
     TableBody,
@@ -22,6 +39,27 @@ export default function YearTemplatesListPage() {
     const [templates, setTemplates] = useState<AcademicYearTemplate[]>([]);
     const [loading, setLoading] = useState(true);
     const [lockingKey, setLockingKey] = useState<string | null>(null);
+    const [yearFilter, setYearFilter] = useState<string>("all");
+    const [filiereFilter, setFiliereFilter] = useState<string>("all");
+    const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+
+    const availableYears = useMemo(
+        () => Array.from(new Set(templates.map((t) => t.academicYear))).sort((a, b) => b.localeCompare(a)),
+        [templates]
+    );
+    const availableFilieres = useMemo(
+        () => Array.from(new Set(templates.map((t) => t.filiere))).sort(),
+        [templates]
+    );
+    const filteredTemplates = useMemo(
+        () =>
+            templates.filter((t) => {
+                if (yearFilter !== "all" && t.academicYear !== yearFilter) return false;
+                if (filiereFilter !== "all" && t.filiere !== filiereFilter) return false;
+                return true;
+            }),
+        [templates, yearFilter, filiereFilter]
+    );
 
     const handleToggleSemesterLock = async (templateId: string, semester: 1 | 2, nextLocked: boolean) => {
         const key = `${templateId}:${semester}`;
@@ -85,27 +123,27 @@ export default function YearTemplatesListPage() {
         };
     }, []);
 
-    const handleDeleteTemplate = async (templateId: string, name: string) => {
-        if (!confirm(`Êtes-vous sûr de vouloir supprimer le template "${name}" ?\n\nCette action est irréversible.`)) {
-            return;
-        }
+    const confirmDeleteTemplate = async () => {
+        if (!deleteTarget) return;
 
         try {
-            const response = await fetch(`/api/admin/year-templates?templateId=${templateId}`, {
+            const response = await fetch(`/api/admin/year-templates?templateId=${deleteTarget.id}`, {
                 method: "DELETE"
             });
 
             const data = await response.json();
 
             if (data.success) {
-                alert("✅ Template supprimé avec succès");
+                toast.success(`Template "${deleteTarget.name}" supprimé avec succès`);
                 await loadTemplates();
             } else {
-                alert(`❌ Erreur : ${data.error}`);
+                toast.error(data.error || "Erreur lors de la suppression");
             }
         } catch (error) {
             console.error("Error deleting template:", error);
-            alert("❌ Erreur lors de la suppression");
+            toast.error("Erreur lors de la suppression");
+        } finally {
+            setDeleteTarget(null);
         }
     };
 
@@ -146,8 +184,51 @@ export default function YearTemplatesListPage() {
 
                 {/* Templates List */}
                 <Card>
-                    <CardHeader>
-                        <CardTitle>Liste des Templates ({templates.length})</CardTitle>
+                    <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <CardTitle>
+                            Liste des Templates ({filteredTemplates.length}
+                            {filteredTemplates.length !== templates.length ? ` / ${templates.length}` : ""})
+                        </CardTitle>
+                        {templates.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Select value={yearFilter} onValueChange={setYearFilter}>
+                                    <SelectTrigger className="w-40 h-9 text-xs cursor-pointer">
+                                        <SelectValue placeholder="Année" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">Toutes années</SelectItem>
+                                        {availableYears.map((y) => (
+                                            <SelectItem key={y} value={y}>{y}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                <Select value={filiereFilter} onValueChange={setFiliereFilter}>
+                                    <SelectTrigger className="w-36 h-9 text-xs cursor-pointer">
+                                        <SelectValue placeholder="Filière" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">Toutes filières</SelectItem>
+                                        {availableFilieres.map((f) => (
+                                            <SelectItem key={f} value={f}>{f}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                {(yearFilter !== "all" || filiereFilter !== "all") && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-9 text-xs cursor-pointer"
+                                        onClick={() => {
+                                            setYearFilter("all");
+                                            setFiliereFilter("all");
+                                        }}
+                                    >
+                                        Réinitialiser
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                     </CardHeader>
                     <CardContent>
                         {templates.length === 0 ? (
@@ -164,6 +245,10 @@ export default function YearTemplatesListPage() {
                                     </Button>
                                 </Link>
                             </div>
+                        ) : filteredTemplates.length === 0 ? (
+                            <div className="text-center py-12 text-sm text-muted-foreground">
+                                Aucun template ne correspond aux filtres sélectionnés.
+                            </div>
                         ) : (
                             <Table>
                                 <TableHeader>
@@ -179,7 +264,7 @@ export default function YearTemplatesListPage() {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {templates.map((template) => {
+                                    {filteredTemplates.map((template) => {
                                         const hasS1 = template.semesters.some(s => s.semester === 1);
                                         const hasS2 = template.semesters.some(s => s.semester === 2);
                                         const s1 = template.semesters.find(s => s.semester === 1);
@@ -284,7 +369,7 @@ export default function YearTemplatesListPage() {
                                                             size="icon"
                                                             title="Supprimer"
                                                             className={"cursor-pointer"}
-                                                            onClick={() => handleDeleteTemplate(template._id, template.name)}
+                                                            onClick={() => setDeleteTarget({ id: template._id, name: template.name })}
                                                         >
                                                             <Trash2 className="h-4 w-4 text-destructive" />
                                                         </Button>
@@ -341,6 +426,25 @@ export default function YearTemplatesListPage() {
                         </Card>
                     </div>
                 )}
+                <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>Supprimer ce template d&apos;année ?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                                Êtes-vous sûr de vouloir supprimer le template &laquo;&nbsp;{deleteTarget?.name}&nbsp;&raquo; ? Cette action est irréversible.
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel className="cursor-pointer">Annuler</AlertDialogCancel>
+                            <AlertDialogAction
+                                onClick={() => void confirmDeleteTemplate()}
+                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer"
+                            >
+                                Supprimer
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             </div>
         </div>
     );

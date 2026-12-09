@@ -4,8 +4,24 @@ import { useState, useEffect, useCallback } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
 import {
     Table,
     TableBody,
@@ -23,8 +39,16 @@ import {
     Mail,
     GraduationCap,
     Hash,
-    Calendar
+    Calendar,
+    Pencil,
+    CheckCircle2,
+    AlertCircle,
+    ShieldCheck,
+    Ban,
 } from "lucide-react";
+import { getCurrentAcademicYear } from "@lib/grades/utils";
+import { UserRankingStatus } from "@lib/user/types";
+import { toast } from "@components/ui/ToastProvider";
 
 interface User {
     _id: string;
@@ -39,6 +63,8 @@ interface User {
     filiere: string;
     groupe: string;
     academicYear: string;
+    emailVerified?: boolean | string | null;
+    rankingStatus?: UserRankingStatus;
 }
 
 interface Pagination {
@@ -59,8 +85,18 @@ export default function AdminUsersPage() {
         total: 0,
         totalPages: 0,
     });
+    const [editingUser, setEditingUser] = useState<User | null>(null);
+    const [pathForm, setPathForm] = useState({
+        cursus: "PGE",
+        filiere: "",
+        groupe: "",
+        branch: "",
+        academicYear: getCurrentAcademicYear(),
+    });
+    const [savingPath, setSavingPath] = useState(false);
 
     const loadUsers = useCallback(async (pageNum: number, limitNum: number, searchTerm: string) => {
+        setLoading(true);
         try {
             const params = new URLSearchParams({
                 page: pageNum.toString(),
@@ -79,6 +115,7 @@ export default function AdminUsersPage() {
             }
         } catch (error) {
             console.error("Error fetching users:", error);
+            toast.error("Erreur lors du chargement des utilisateurs");
         } finally {
             setLoading(false);
         }
@@ -105,6 +142,86 @@ export default function AdminUsersPage() {
 
     const handlePageChange = (newPage: number) => {
         setPagination(prev => ({ ...prev, page: newPage }));
+    };
+
+    const openEditPathDialog = (user: User) => {
+        setEditingUser(user);
+        setPathForm({
+            cursus: user.cursus === "PEX" ? "PEX" : "PGE",
+            filiere: user.filiere || "",
+            groupe: user.groupe || "",
+            branch: "",
+            academicYear: user.academicYear || getCurrentAcademicYear(),
+        });
+    };
+
+    const handleSavePath = async () => {
+        if (!editingUser) return;
+        if (!pathForm.cursus || !pathForm.filiere.trim() || !pathForm.groupe.trim()) {
+            toast.error("Cursus, filière et groupe sont requis.");
+            return;
+        }
+        setSavingPath(true);
+        try {
+            const res = await fetch(`/api/admin/users/${editingUser._id}/path`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    cursus: pathForm.cursus,
+                    filiere: pathForm.filiere.trim().toUpperCase(),
+                    groupe: pathForm.groupe.trim(),
+                    branch: pathForm.branch.trim() || undefined,
+                    academicYear: pathForm.academicYear.trim() || getCurrentAcademicYear(),
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                toast.error(data.error || "Erreur lors de la mise à jour du parcours");
+                return;
+            }
+            toast.success("Parcours mis à jour avec succès !");
+            setEditingUser(null);
+            await loadUsers(pagination.page, pagination.limit, search);
+        } catch (err) {
+            console.error("Error updating user path:", err);
+            toast.error("Erreur réseau lors de la mise à jour du parcours");
+        } finally {
+            setSavingPath(false);
+        }
+    };
+
+    const renderStatusBadges = (user: User) => {
+        const hasEmailVerifiedField = user.emailVerified !== undefined;
+        const isEmailVerified = Boolean(user.emailVerified);
+        return (
+            <div className="flex flex-wrap items-center gap-1 mt-1">
+                {hasEmailVerifiedField && (
+                    isEmailVerified ? (
+                        <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-600 dark:text-emerald-400 gap-1">
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            Email vérifié
+                        </Badge>
+                    ) : (
+                        <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-600 dark:text-amber-400 gap-1">
+                            <AlertCircle className="h-2.5 w-2.5" />
+                            Email non vérifié
+                        </Badge>
+                    )
+                )}
+                {user.rankingStatus === "verified" && (
+                    <Badge className="text-[10px] bg-blue-600 text-white gap-1">
+                        <ShieldCheck className="h-2.5 w-2.5" />
+                        Classement vérifié
+                    </Badge>
+                )}
+                {user.rankingStatus === "excluded" && (
+                    <Badge variant="destructive" className="text-[10px] gap-1">
+                        <Ban className="h-2.5 w-2.5" />
+                        Exclu classement
+                    </Badge>
+                )}
+            </div>
+        );
     };
 
     const getUserInitials = (user: User) => {
@@ -209,6 +326,7 @@ export default function AdminUsersPage() {
                                                 <TableHead>Parcours</TableHead>
                                                 <TableHead>Inscrit le</TableHead>
                                                 <TableHead>Dernière connexion</TableHead>
+                                                <TableHead className="text-right">Actions</TableHead>
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
@@ -230,6 +348,7 @@ export default function AdminUsersPage() {
                                                                     }
                                                                 </p>
                                                                 <p className="text-sm text-muted-foreground">{user.email}</p>
+                                                                {renderStatusBadges(user)}
                                                             </div>
                                                         </div>
                                                     </TableCell>
@@ -263,6 +382,18 @@ export default function AdminUsersPage() {
                                                     <TableCell className="text-sm">
                                                         {formatDate(user.lastLogin)}
                                                     </TableCell>
+                                                    <TableCell className="text-right">
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            onClick={() => openEditPathDialog(user)}
+                                                            className="gap-1.5 cursor-pointer"
+                                                        >
+                                                            <Pencil className="h-3.5 w-3.5" />
+                                                            Parcours
+                                                        </Button>
+                                                    </TableCell>
                                                 </TableRow>
                                             ))}
                                         </TableBody>
@@ -291,6 +422,7 @@ export default function AdminUsersPage() {
                                                         <Mail className="h-3 w-3" />
                                                         {user.email}
                                                     </p>
+                                                    {renderStatusBadges(user)}
                                                 </div>
                                             </div>
                                             <div className="grid grid-cols-2 gap-2 text-sm">
@@ -315,6 +447,16 @@ export default function AdminUsersPage() {
                                                     </p>
                                                 </div>
                                             )}
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => openEditPathDialog(user)}
+                                                className="w-full gap-1.5 cursor-pointer"
+                                            >
+                                                <Pencil className="h-3.5 w-3.5" />
+                                                Modifier le parcours
+                                            </Button>
                                         </div>
                                     ))}
                                 </div>
@@ -351,6 +493,92 @@ export default function AdminUsersPage() {
                         </div>
                     </div>
                 )}
+                {/* Edit User Academic Path Dialog */}
+                <Dialog open={editingUser !== null} onOpenChange={(open) => !open && setEditingUser(null)}>
+                    <DialogContent className="max-w-md">
+                        <DialogHeader>
+                            <DialogTitle>Modifier le parcours académique</DialogTitle>
+                            <DialogDescription>
+                                {editingUser
+                                    ? `${editingUser.firstName} ${editingUser.lastName}`.trim() || editingUser.email
+                                    : ""}
+                                {" — "}Le nouveau parcours deviendra actif et générera automatiquement les semestres associés s&apos;ils n&apos;existent pas encore.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-3 py-2">
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs">Cursus</Label>
+                                    <Select
+                                        value={pathForm.cursus}
+                                        onValueChange={(v) => setPathForm((prev) => ({ ...prev, cursus: v }))}
+                                    >
+                                        <SelectTrigger className="cursor-pointer">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="PGE">PGE</SelectItem>
+                                            <SelectItem value="PEX">PEX</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs">Année académique</Label>
+                                    <Input
+                                        value={pathForm.academicYear}
+                                        onChange={(e) => setPathForm((prev) => ({ ...prev, academicYear: e.target.value }))}
+                                        placeholder="ex: 2025-2026"
+                                    />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs">Filière / Niveau</Label>
+                                    <Input
+                                        value={pathForm.filiere}
+                                        onChange={(e) => setPathForm((prev) => ({ ...prev, filiere: e.target.value }))}
+                                        placeholder="ex: P1, P2, I1..."
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs">Groupe</Label>
+                                    <Input
+                                        value={pathForm.groupe}
+                                        onChange={(e) => setPathForm((prev) => ({ ...prev, groupe: e.target.value }))}
+                                        placeholder="ex: Classique, INT..."
+                                    />
+                                </div>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-xs">Branche / Spécialité (optionnel)</Label>
+                                <Input
+                                    value={pathForm.branch}
+                                    onChange={(e) => setPathForm((prev) => ({ ...prev, branch: e.target.value }))}
+                                    placeholder="Laisser vide si non applicable"
+                                />
+                            </div>
+                        </div>
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setEditingUser(null)}
+                                className="cursor-pointer"
+                            >
+                                Annuler
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => void handleSavePath()}
+                                disabled={savingPath}
+                                className="cursor-pointer"
+                            >
+                                {savingPath && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                                Enregistrer
+                            </Button>
+                        </DialogFooter>
+                    </DialogContent>
+                </Dialog>
             </div>
         </div>
     );
