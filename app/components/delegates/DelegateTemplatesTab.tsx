@@ -5,7 +5,16 @@ import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
 import {
     Select,
     SelectContent,
@@ -14,13 +23,17 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import {
+    AlertTriangle,
     ChevronDown,
     ChevronRight,
+    Copy,
+    FileCode2,
     Loader2,
     Lock,
     LockOpen,
     Plus,
     RefreshCw,
+    RotateCcw,
     Save,
     Send,
     Trash2,
@@ -34,6 +47,8 @@ import {
     UE,
 } from "@lib/grades/types";
 import { getDisplaySemesterLabel } from "@lib/grades/utils";
+import { parseMyEfreiPaste } from "@lib/grades/myefreiParser";
+import { computeTemplateSemesterDiff } from "@lib/governance/templateDiff";
 import { toast } from "@components/ui/ToastProvider";
 
 interface AccessibleTemplate extends AcademicYearTemplate {
@@ -63,8 +78,20 @@ export default function DelegateTemplatesTab({
     const [newBranchInput, setNewBranchInput] = useState("");
     const [expandedUEs, setExpandedUEs] = useState<Record<string, boolean>>({});
     const [reason, setReason] = useState("");
+    const [autoSync, setAutoSync] = useState(true);
     const [saving, setSaving] = useState(false);
     const [syncing, setSyncing] = useState(false);
+
+    // Clone from another cohort (read-only) dialog
+    const [cloneOpen, setCloneOpen] = useState(false);
+    const [cloneSources, setCloneSources] = useState<AcademicYearTemplate[]>([]);
+    const [loadingCloneSources, setLoadingCloneSources] = useState(false);
+    const [selectedCloneSourceId, setSelectedCloneSourceId] = useState("");
+    const [selectedCloneSem, setSelectedCloneSem] = useState<1 | 2>(1);
+
+    // Import structure from MyEFREI paste dialog
+    const [myEfreiOpen, setMyEfreiOpen] = useState(false);
+    const [myEfreiText, setMyEfreiText] = useState("");
 
     const initDraftFromTemplate = useCallback(
         (template: AccessibleTemplate | null, semNum: 1 | 2) => {
@@ -134,15 +161,164 @@ export default function DelegateTemplatesTab({
         [templates, selectedTemplateId]
     );
 
+    const currentOriginalSemester = useMemo(
+        () => currentTemplate?.semesters.find((s) => s.semester === selectedSemesterNum),
+        [currentTemplate, selectedSemesterNum]
+    );
+
+    const pendingDiffs = useMemo(() => {
+        if (!currentTemplate || !draftSemester) return [];
+        return computeTemplateSemesterDiff(
+            currentOriginalSemester,
+            draftSemester,
+            currentTemplate.branches || [],
+            draftBranches
+        );
+    }, [currentTemplate, currentOriginalSemester, draftSemester, draftBranches]);
+
+    const isDirty = pendingDiffs.length > 0;
+
     const handleSelectTemplate = (id: string) => {
+        if (isDirty && !window.confirm("Vous avez des modifications non enregistrées. Changer de maquette quand même ?")) {
+            return;
+        }
         setSelectedTemplateId(id);
         const tpl = templates.find((t) => t._id === id) || null;
         initDraftFromTemplate(tpl, selectedSemesterNum);
     };
 
     const handleSelectSemester = (semNum: 1 | 2) => {
+        if (semNum === selectedSemesterNum) return;
+        if (isDirty && !window.confirm("Vous avez des modifications non enregistrées. Changer de semestre quand même ?")) {
+            return;
+        }
         setSelectedSemesterNum(semNum);
         initDraftFromTemplate(currentTemplate, semNum);
+    };
+
+    const openCloneDialog = async () => {
+        setCloneOpen(true);
+        setSelectedCloneSem(selectedSemesterNum);
+        if (cloneSources.length > 0) return;
+        setLoadingCloneSources(true);
+        try {
+            const res = await fetch("/api/governance/templates?mode=clone_sources");
+            const data = await res.json();
+            if (data.success) {
+                setCloneSources(data.templates || []);
+            }
+        } catch {
+            toast.error("Impossible de charger les maquettes sources");
+        } finally {
+            setLoadingCloneSources(false);
+        }
+    };
+
+    const handleApplyClone = (mode: "replace" | "append") => {
+        const src = cloneSources.find((t) => t._id === selectedCloneSourceId);
+        if (!src || !draftSemester) return;
+        const srcSem = src.semesters.find((s) => s.semester === selectedCloneSem);
+        if (!srcSem || srcSem.ues.length === 0) {
+            toast.error("Aucune UE trouvée dans ce semestre source");
+            return;
+        }
+        const clonedUEs: UE[] = srcSem.ues.map((u) => ({
+            ...u,
+            id: newId("ue"),
+            modules: u.modules.map((m) => ({
+                ...m,
+                id: newId("mod"),
+                grades: m.grades.map((g) => ({
+                    ...g,
+                    id: newId("g"),
+                    grade: null,
+                })),
+            })),
+        }));
+        setDraftSemester((prev) =>
+            prev
+                ? {
+                      ...prev,
+                      ues: mode === "replace" ? clonedUEs : [...prev.ues, ...clonedUEs],
+                  }
+                : prev
+        );
+        toast.success(
+            `${clonedUEs.length} UE importée(s) depuis ${src.filiere} ${src.groupe} (${src.academicYear}) en brouillon`
+        );
+        setCloneOpen(false);
+    };
+
+    const handleApplyMyEfreiStructure = () => {
+        if (!draftSemester || !myEfreiText.trim()) return;
+        const parsedModules = parseMyEfreiPaste(myEfreiText);
+        if (parsedModules.length === 0) {
+            toast.error("Aucun module détecté. Copiez-collez directement votre page de notes MyEFREI.");
+            return;
+        }
+        let addedModules = 0;
+        let addedEvals = 0;
+        const nextUes: UE[] = JSON.parse(JSON.stringify(draftSemester.ues));
+        let importedUe = nextUes.find((u) => u.code === "IMPORT");
+
+        for (const pm of parsedModules) {
+            let existingMod: Module | undefined;
+            for (const u of nextUes) {
+                existingMod = u.modules.find(
+                    (m) =>
+                        m.code.toUpperCase() === pm.rawCode.toUpperCase() ||
+                        m.code.toUpperCase() === pm.shortCode.toUpperCase()
+                );
+                if (existingMod) break;
+            }
+
+            if (!existingMod) {
+                if (!importedUe) {
+                    importedUe = {
+                        id: newId("ue"),
+                        code: "IMPORT",
+                        name: "UE Importée (à renommer / répartir)",
+                        ects: 0,
+                        coefficient: 1,
+                        modules: [],
+                    };
+                    nextUes.push(importedUe);
+                }
+                existingMod = {
+                    id: newId("mod"),
+                    code: pm.rawCode,
+                    name: pm.rawCode,
+                    coefficient: 1,
+                    grades: [],
+                };
+                importedUe.modules.push(existingMod);
+                addedModules++;
+            }
+
+            for (const ev of pm.evaluations) {
+                const already = existingMod.grades.some(
+                    (g) => g.type === ev.type && g.name.toLowerCase() === ev.label.toLowerCase()
+                );
+                if (!already) {
+                    existingMod.grades.push({
+                        id: newId("g"),
+                        type: ev.type,
+                        name: ev.label || ev.type,
+                        coefficient: ev.weight ?? 20,
+                        grade: null,
+                        maxGrade: ev.type === "TOEIC" ? 990 : 20,
+                    });
+                    addedEvals++;
+                }
+            }
+        }
+
+        setDraftSemester({ ...draftSemester, ues: nextUes });
+        toast.success(
+            `Structure analysée : +${addedModules} module(s) et +${addedEvals} évaluation(s) ajouté(s) au brouillon`
+        );
+        setMyEfreiText("");
+        setMyEfreiOpen(false);
     };
 
     const isSemesterActuallyLocked = useMemo(() => {
@@ -361,6 +537,7 @@ export default function DelegateTemplatesTab({
                     proposedSemester: payloadSemester,
                     proposedBranches: draftBranches,
                     reason: reason.trim() || undefined,
+                    autoSync: !isLockedForDelegate && autoSync,
                 }),
             });
             const data = await res.json();
@@ -500,21 +677,43 @@ export default function DelegateTemplatesTab({
                         )}
 
                         {!isLockedForDelegate && (
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={handleSync}
-                                disabled={syncing}
-                                className="cursor-pointer"
-                                title="Propager les mises à jour de la maquette aux étudiants du groupe"
-                            >
-                                {syncing ? (
-                                    <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
-                                ) : (
-                                    <RefreshCw className="h-4 w-4 mr-1.5" />
-                                )}
-                                Synchroniser les étudiants
-                            </Button>
+                            <>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={openCloneDialog}
+                                    className="cursor-pointer"
+                                    title="Importer des UE depuis une autre cohorte ou année (lecture seule)"
+                                >
+                                    <Copy className="h-4 w-4 mr-1.5" />
+                                    Cloner UE
+                                </Button>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setMyEfreiOpen(true)}
+                                    className="cursor-pointer"
+                                    title="Détecter les modules et évaluations depuis un copier-coller MyEFREI"
+                                >
+                                    <FileCode2 className="h-4 w-4 mr-1.5" />
+                                    Import structure MyEFREI
+                                </Button>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={handleSync}
+                                    disabled={syncing}
+                                    className="cursor-pointer"
+                                    title="Propager les mises à jour de la maquette aux étudiants du groupe"
+                                >
+                                    {syncing ? (
+                                        <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+                                    ) : (
+                                        <RefreshCw className="h-4 w-4 mr-1.5" />
+                                    )}
+                                    Synchroniser
+                                </Button>
+                            </>
                         )}
                     </div>
                 </CardContent>
@@ -803,6 +1002,61 @@ export default function DelegateTemplatesTab({
                             })
                         )}
 
+                        {/* Pre-save validation & diff summary */}
+                        {draftSemester && (
+                            (() => {
+                                const totalEcts = draftSemester.ues.reduce(
+                                    (s, u) => s + (Number(u.ects) || 0),
+                                    0
+                                );
+                                const emptyModules = draftSemester.ues.flatMap((u) =>
+                                    u.modules.filter((m) => m.grades.length === 0)
+                                );
+                                return (
+                                    <div className="space-y-2 pt-2">
+                                        {totalEcts > 0 && totalEcts !== 30 && (
+                                            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-2">
+                                                <AlertTriangle className="h-4 w-4 shrink-0" />
+                                                Total ECTS actuel : <strong>{totalEcts}</strong> (un semestre standard fait généralement 30 ECTS).
+                                            </div>
+                                        )}
+                                        {emptyModules.length > 0 && (
+                                            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-2">
+                                                <AlertTriangle className="h-4 w-4 shrink-0" />
+                                                {emptyModules.length} module(s) sans aucune évaluation.
+                                            </div>
+                                        )}
+                                        {pendingDiffs.length > 0 && (
+                                            <div className="rounded-md border bg-muted/40 p-3 text-xs space-y-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="font-semibold">
+                                                        Aperçu des modifications ({pendingDiffs.length})
+                                                    </span>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        className="h-6 text-xs cursor-pointer"
+                                                        onClick={() =>
+                                                            initDraftFromTemplate(currentTemplate, selectedSemesterNum)
+                                                        }
+                                                    >
+                                                        <RotateCcw className="h-3 w-3 mr-1" />
+                                                        Annuler brouillon
+                                                    </Button>
+                                                </div>
+                                                <ul className="list-disc pl-4 space-y-0.5 text-muted-foreground max-h-32 overflow-y-auto">
+                                                    {pendingDiffs.map((d, i) => (
+                                                        <li key={i}>{d}</li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()
+                        )}
+
                         {/* Save / Submit bar */}
                         <div className="pt-4 border-t flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
                             {isLockedForDelegate ? (
@@ -813,14 +1067,20 @@ export default function DelegateTemplatesTab({
                                     className="flex-1"
                                 />
                             ) : (
-                                <p className="text-xs text-muted-foreground">
-                                    Les modifications sont appliquées immédiatement. Pensez à cliquer sur « Synchroniser les étudiants » après vos changements.
-                                </p>
+                                <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
+                                    <Checkbox
+                                        checked={autoSync}
+                                        onCheckedChange={(v) => setAutoSync(Boolean(v))}
+                                    />
+                                    <span>
+                                        Synchroniser automatiquement tous les étudiants de cette cohorte à l&apos;enregistrement
+                                    </span>
+                                </label>
                             )}
 
                             <Button
                                 onClick={handleSave}
-                                disabled={saving}
+                                disabled={saving || !isDirty}
                                 className="cursor-pointer shrink-0"
                             >
                                 {saving ? (
@@ -838,6 +1098,104 @@ export default function DelegateTemplatesTab({
                     </CardContent>
                 </Card>
             )}
+
+            {/* Read-only Clone Dialog */}
+            <Dialog open={cloneOpen} onOpenChange={setCloneOpen}>
+                <DialogContent className="max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Cloner depuis une autre maquette (lecture seule)</DialogTitle>
+                        <DialogDescription>
+                            Importez les UE et modules d&apos;une autre cohorte ou d&apos;une année précédente dans votre brouillon, sans modifier la maquette source.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-3 py-2">
+                        {loadingCloneSources ? (
+                            <div className="flex justify-center py-6">
+                                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                            </div>
+                        ) : (
+                            <>
+                                <Select value={selectedCloneSourceId} onValueChange={setSelectedCloneSourceId}>
+                                    <SelectTrigger>
+                                        <SelectValue placeholder="Choisir une maquette source..." />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {cloneSources
+                                            .filter((t) => t._id !== currentTemplate?._id)
+                                            .map((t) => (
+                                                <SelectItem key={t._id} value={t._id}>
+                                                    {t.academicYear} · {t.cursus} {t.filiere} — {t.groupe}
+                                                </SelectItem>
+                                            ))}
+                                    </SelectContent>
+                                </Select>
+                                <div className="flex gap-2">
+                                    {([1, 2] as const).map((s) => (
+                                        <Button
+                                            key={s}
+                                            type="button"
+                                            size="sm"
+                                            variant={selectedCloneSem === s ? "default" : "outline"}
+                                            onClick={() => setSelectedCloneSem(s)}
+                                            className="cursor-pointer"
+                                        >
+                                            Semestre {s}
+                                        </Button>
+                                    ))}
+                                </div>
+                            </>
+                        )}
+                    </div>
+                    <DialogFooter className="gap-2">
+                        <Button
+                            variant="outline"
+                            disabled={!selectedCloneSourceId}
+                            onClick={() => handleApplyClone("append")}
+                            className="cursor-pointer"
+                        >
+                            Ajouter aux UE actuelles
+                        </Button>
+                        <Button
+                            disabled={!selectedCloneSourceId}
+                            onClick={() => handleApplyClone("replace")}
+                            className="cursor-pointer"
+                        >
+                            Remplacer le brouillon
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Import Structure from MyEFREI Dialog */}
+            <Dialog open={myEfreiOpen} onOpenChange={setMyEfreiOpen}>
+                <DialogContent className="max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Importer la structure depuis MyEFREI</DialogTitle>
+                        <DialogDescription>
+                            Collez le contenu de votre page de notes MyEFREI : seuls les codes modules, types d&apos;évaluations et coefficients sont extraits (aucune note personnelle n&apos;est importée).
+                        </DialogDescription>
+                    </DialogHeader>
+                    <textarea
+                        value={myEfreiText}
+                        onChange={(e) => setMyEfreiText(e.target.value)}
+                        rows={8}
+                        placeholder="Collez ici le texte copié depuis votre page Mes Notes sur MyEFREI..."
+                        className="w-full rounded-md border bg-background p-3 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+                    />
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setMyEfreiOpen(false)} className="cursor-pointer">
+                            Annuler
+                        </Button>
+                        <Button
+                            onClick={handleApplyMyEfreiStructure}
+                            disabled={!myEfreiText.trim()}
+                            className="cursor-pointer"
+                        >
+                            Extraire dans le brouillon
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

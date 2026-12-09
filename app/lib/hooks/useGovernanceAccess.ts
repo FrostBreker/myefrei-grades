@@ -13,6 +13,7 @@ export interface GovernanceAccessState {
     promoScopes: PromoScope[];
     groupScopes: GroupScope[];
     openReportsCount: number;
+    openFeedbackCount: number;
     pendingRequestsCount: number;
 }
 
@@ -25,18 +26,30 @@ const DEFAULT_STATE: GovernanceAccessState = {
     promoScopes: [],
     groupScopes: [],
     openReportsCount: 0,
+    openFeedbackCount: 0,
     pendingRequestsCount: 0,
 };
 
 const accessCache = new Map<string, GovernanceAccessState>();
+const listeners = new Set<() => void>();
 
 export function clearGovernanceAccessCache() {
     accessCache.clear();
 }
 
+/**
+ * Clears cached governance access & notifies all mounted hooks (e.g. Navbar)
+ * to re-fetch badge counts immediately after a report or ticket is resolved.
+ */
+export function invalidateGovernanceAccessCache() {
+    accessCache.clear();
+    listeners.forEach((fn) => fn());
+}
+
 export function useGovernanceAccess() {
     const { data: session, status } = useSession();
     const email = session?.user?.email ?? null;
+    const [revision, setRevision] = useState(0);
     const cached = email ? accessCache.get(email) : undefined;
 
     const [state, setState] = useState<GovernanceAccessState>(
@@ -44,18 +57,27 @@ export function useGovernanceAccess() {
     );
 
     useEffect(() => {
+        const onInvalidate = () => setRevision((r) => r + 1);
+        listeners.add(onInvalidate);
+        return () => {
+            listeners.delete(onInvalidate);
+        };
+    }, []);
+
+    useEffect(() => {
         if (status === "loading") return;
         if (status !== "authenticated" || !email) {
             return;
         }
         if (accessCache.has(email)) {
+            setState(accessCache.get(email)!);
             return;
         }
 
         let cancelled = false;
         const load = async () => {
             try {
-                const res = await fetch("/api/governance/me");
+                const res = await fetch("/api/governance/me", { cache: "no-store" });
                 const data = await res.json();
                 const next: GovernanceAccessState = {
                     loading: false,
@@ -66,6 +88,7 @@ export function useGovernanceAccess() {
                     promoScopes: Array.isArray(data.promoScopes) ? data.promoScopes : [],
                     groupScopes: Array.isArray(data.groupScopes) ? data.groupScopes : [],
                     openReportsCount: Number(data.openReportsCount) || 0,
+                    openFeedbackCount: Number(data.openFeedbackCount) || 0,
                     pendingRequestsCount: Number(data.pendingRequestsCount) || 0,
                 };
                 accessCache.set(email, next);
@@ -80,7 +103,7 @@ export function useGovernanceAccess() {
         return () => {
             cancelled = true;
         };
-    }, [status, email]);
+    }, [status, email, revision]);
 
     if (status === "unauthenticated") {
         return DEFAULT_STATE;

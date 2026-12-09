@@ -35,10 +35,31 @@ export async function GET(request: NextRequest) {
             }
 
             const { searchParams } = new URL(request.url);
+            const mode = searchParams.get("mode") || "editable";
             const includeAllForAdmin = ctx.isAdmin && searchParams.get("scope") === "all";
             const adminHubScopes = ctx.isAdmin ? getDelegateHubPromoScopes(ctx) : [];
 
             const allTemplates = await getAllYearTemplates();
+
+            // Read-only clone sources: delegates may inspect other cohorts' or previous years' templates
+            // strictly in read-only mode to import UEs/modules into their own assigned group.
+            if (mode === "clone_sources") {
+                const sources = allTemplates.map((t) => ({
+                    _id: t._id,
+                    code: t.code,
+                    name: t.name,
+                    academicYear: t.academicYear,
+                    cursus: t.cursus,
+                    filiere: t.filiere,
+                    groupe: t.groupe,
+                    version: t.version,
+                    branches: t.branches,
+                    semesters: t.semesters,
+                    readOnly: true,
+                }));
+                return NextResponse.json({ success: true, templates: sources });
+            }
+
             const accessible = allTemplates
                 .filter((t) => {
                     const scope = {
@@ -78,12 +99,13 @@ export async function PUT(request: NextRequest) {
             }
 
             const body = await request.json();
-            const { templateId, semester, proposedSemester, proposedBranches, reason } = body as {
+            const { templateId, semester, proposedSemester, proposedBranches, reason, autoSync } = body as {
                 templateId?: string;
                 semester?: number;
                 proposedSemester?: SemesterData;
                 proposedBranches?: Branch[];
                 reason?: string;
+                autoSync?: boolean;
             };
 
             if (!templateId || (semester !== 1 && semester !== 2) || !proposedSemester) {
@@ -174,6 +196,35 @@ export async function PUT(request: NextRequest) {
                 return NextResponse.json({ error: "Échec de la mise à jour" }, { status: 500 });
             }
 
+            let syncedCount = 0;
+            if (autoSync) {
+                syncedCount = await syncUserSemestersWithYearTemplate(existingTemplate._id);
+                const fakeSem: UserSemester = {
+                    semester,
+                    academicYear: updated.academicYear,
+                    ues: [],
+                    filiere: updated.filiere,
+                    groupe: "",
+                    branch: "",
+                    _id: "",
+                    average: 0,
+                    cursus: updated.cursus,
+                    templateId: updated._id,
+                    templateVersion: updated.version,
+                    name: updated.name,
+                    code: updated.code,
+                    createdAt: updated.createdAt,
+                    userId: "",
+                    locked: false,
+                    updatedAt: updated.updatedAt,
+                    ectsObtained: 0,
+                    totalECTS: 0,
+                    userEmail: "",
+                };
+                void updateSemesterGlobalStats(fakeSem, fakeSem.filiere, false);
+                void updateSemesterGlobalStats(fakeSem, fakeSem.cursus, true);
+            }
+
             await logGovernanceAction({
                 actorId: ctx.userId,
                 actorEmail: ctx.userEmail,
@@ -185,12 +236,14 @@ export async function PUT(request: NextRequest) {
                     groupe: existingTemplate.groupe,
                 },
                 targetId: existingTemplate._id,
-                summary: `Template ${existingTemplate.name} (S${semester}) mis à jour directement (v${updated.version})`,
+                summary: `Template ${existingTemplate.name} (S${semester}) mis à jour directement (v${updated.version})${autoSync ? ` · ${syncedCount} semestre(s) synchronisé(s)` : ""}`,
+                metadata: { semester, autoSync: Boolean(autoSync), syncedCount },
             });
 
             return NextResponse.json({
                 success: true,
                 mode: "direct",
+                syncedCount,
                 template: {
                     ...updated,
                     semesterLockStatus: {
@@ -198,7 +251,9 @@ export async function PUT(request: NextRequest) {
                         2: isTemplateSemesterLocked(updated, 2),
                     },
                 },
-                message: `Template mis à jour (v${updated.version})`,
+                message: autoSync
+                    ? `Maquette enregistrée (v${updated.version}) et ${syncedCount} semestre(s) étudiant synchronisé(s)`
+                    : `Template mis à jour (v${updated.version})`,
             });
         } catch (error) {
             console.error("Error in governance/templates PUT:", error);

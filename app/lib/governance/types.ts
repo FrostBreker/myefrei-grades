@@ -73,7 +73,8 @@ export interface DelegateRole {
 export type GovernanceRequestType =
     | "template_change"
     | "official_ranking_submission"
-    | "path_request";
+    | "path_request"
+    | "delegate_application";
 
 export type GovernanceRequestStatus = "pending" | "approved" | "rejected";
 
@@ -100,6 +101,11 @@ export interface PathRequestPayload {
     volunteerAsDelegate?: boolean;
 }
 
+export interface DelegateApplicationPayload {
+    role: DelegateRoleType;
+    motivation?: string;
+}
+
 export interface GovernanceRequestDB {
     _id: ObjectId;
     type: GovernanceRequestType;
@@ -117,6 +123,7 @@ export interface GovernanceRequestDB {
     templateChangePayload?: TemplateChangePayload;
     officialRankingPayload?: OfficialRankingSubmissionPayload;
     pathRequestPayload?: PathRequestPayload;
+    delegateApplicationPayload?: DelegateApplicationPayload;
     reviewedBy?: ObjectId;
     reviewedByEmail?: string;
     reviewedAt?: Date;
@@ -144,6 +151,7 @@ export interface GovernanceRequest {
         entriesCount: number;
     };
     pathRequestPayload?: PathRequestPayload;
+    delegateApplicationPayload?: DelegateApplicationPayload;
     reviewedBy?: string;
     reviewedByEmail?: string;
     reviewedAt?: string;
@@ -162,7 +170,95 @@ export type GovernanceAuditAction =
     | "request_created"
     | "request_approved"
     | "request_rejected"
-    | "ranking_moderated";
+    | "request_withdrawn"
+    | "ranking_moderated"
+    | "feedback_resolved"
+    | "announcement_created"
+    | "announcement_deleted";
+
+export type TemplateFeedbackCategory =
+    | "missing_eval"
+    | "wrong_coef"
+    | "wrong_module"
+    | "other";
+
+export type TemplateFeedbackStatus = "open" | "resolved" | "dismissed";
+
+export interface TemplateFeedbackTicketDB {
+    _id: ObjectId;
+    scope: GroupScope;
+    semester?: number;
+    category: TemplateFeedbackCategory;
+    targetLabel?: string;
+    message: string;
+    status: TemplateFeedbackStatus;
+    reporterId: ObjectId;
+    reporterName: string;
+    reporterEmail: string;
+    resolvedBy?: ObjectId;
+    resolvedByEmail?: string;
+    resolutionNote?: string;
+    resolvedAt?: Date;
+    createdAt: Date;
+    updatedAt: Date;
+}
+
+export interface TemplateFeedbackTicket {
+    _id: string;
+    scope: GroupScope;
+    semester?: number;
+    category: TemplateFeedbackCategory;
+    targetLabel?: string;
+    message: string;
+    status: TemplateFeedbackStatus;
+    reporterId: string;
+    reporterName: string;
+    reporterEmail: string;
+    resolvedBy?: string;
+    resolvedByEmail?: string;
+    resolutionNote?: string;
+    resolvedAt?: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export type AnnouncementTargetType = "group" | "promo";
+
+export interface DelegateAnnouncementDB {
+    _id: ObjectId;
+    targetType: AnnouncementTargetType;
+    scope: {
+        academicYear: string;
+        cursus: Cursus;
+        filiere: Filiere;
+        groupe?: Groupe;
+    };
+    title: string;
+    message: string;
+    authorId: ObjectId;
+    authorName: string;
+    authorEmail: string;
+    expiresAt: Date;
+    createdAt: Date;
+}
+
+export interface DelegateAnnouncement {
+    _id: string;
+    targetType: AnnouncementTargetType;
+    scope: {
+        academicYear: string;
+        cursus: Cursus;
+        filiere: Filiere;
+        groupe?: Groupe;
+    };
+    title: string;
+    message: string;
+    authorId: string;
+    authorName: string;
+    authorEmail: string;
+    expiresAt: string;
+    createdAt: string;
+}
 
 export interface GovernanceAuditLogDB {
     _id: ObjectId;

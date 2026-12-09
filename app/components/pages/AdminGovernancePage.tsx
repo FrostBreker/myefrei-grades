@@ -64,6 +64,7 @@ const REQUEST_TYPE_LABELS: Record<GovernanceRequestType, string> = {
     template_change: "Modif template (verrouillé)",
     official_ranking_submission: "Classement officiel",
     path_request: "Nouveau parcours",
+    delegate_application: "Candidature délégué",
 };
 
 export default function AdminGovernancePage() {

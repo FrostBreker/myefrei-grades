@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
 import {
     canSubmitOfficialRanking,
+    getDelegateHubPromoScopes,
     getGovernanceContext,
 } from "@lib/governance/permissions";
 import {
@@ -9,8 +10,10 @@ import {
     getPendingRequestsCounts,
     listGovernanceRequests,
     reviewGovernanceRequest,
+    withdrawGovernanceRequest,
 } from "@lib/governance/requestService";
 import {
+    DelegateRoleType,
     GovernanceRequestStatus,
     GovernanceRequestType,
 } from "@lib/governance/types";
@@ -31,6 +34,7 @@ export async function GET(request: NextRequest) {
 
             const { searchParams } = new URL(request.url);
             const mine = searchParams.get("mine") === "true";
+            const scopeMode = searchParams.get("scope") || "";
             const status = (searchParams.get("status") || "all") as GovernanceRequestStatus | "all";
             const type = (searchParams.get("type") || "all") as GovernanceRequestType | "all";
 
@@ -39,6 +43,22 @@ export async function GET(request: NextRequest) {
                     requesterId: ctx.userId,
                     status,
                     type,
+                });
+                return NextResponse.json({ success: true, requests });
+            }
+
+            if (scopeMode === "promo") {
+                if (!ctx.isPromoLeadAny && !ctx.isAdmin) {
+                    return NextResponse.json({ error: "Accès réservé aux Chefs de promo" }, { status: 403 });
+                }
+                const scopes = getDelegateHubPromoScopes(ctx);
+                if (scopes.length === 0 && !ctx.isAdmin) {
+                    return NextResponse.json({ success: true, requests: [] });
+                }
+                const requests = await listGovernanceRequests({
+                    status,
+                    type,
+                    promoScopes: scopes.length > 0 ? scopes : undefined,
                 });
                 return NextResponse.json({ success: true, requests });
             }
@@ -183,6 +203,59 @@ export async function POST(request: NextRequest) {
                 });
             }
 
+            if (type === "delegate_application") {
+                const cursus = body.cursus as Cursus;
+                const filiere = String(body.filiere || "").trim().toUpperCase();
+                const groupe = String(body.groupe || "").trim().toUpperCase();
+                const academicYear = String(body.academicYear || "").trim();
+                const role = (body.role === "group_deputy" ? "group_deputy" : "group_delegate") as DelegateRoleType;
+                const motivation = String(body.motivation || body.reason || "").trim();
+
+                if (
+                    (cursus !== "PGE" && cursus !== "PEX") ||
+                    !filiere ||
+                    !groupe ||
+                    !/^\d{4}-\d{4}$/.test(academicYear)
+                ) {
+                    return NextResponse.json(
+                        { error: "Paramètres de groupe invalides pour la candidature" },
+                        { status: 400 }
+                    );
+                }
+
+                const client = await clientPromise;
+                const db = client.db();
+
+                const existingPending = await db.collection("governanceRequests").findOne({
+                    type: "delegate_application",
+                    status: "pending",
+                    requesterEmail: ctx.userEmail,
+                    "scope.academicYear": academicYear,
+                    "scope.cursus": cursus,
+                    "scope.filiere": filiere,
+                    "scope.groupe": groupe,
+                });
+                if (existingPending) {
+                    return NextResponse.json(
+                        { error: "Tu as déjà une candidature en attente pour ce groupe." },
+                        { status: 409 }
+                    );
+                }
+
+                const created = await createGovernanceRequest({
+                    actor: ctx,
+                    type: "delegate_application",
+                    scope: { academicYear, cursus, filiere, groupe },
+                    reason: motivation || undefined,
+                    delegateApplicationPayload: {
+                        role,
+                        motivation: motivation || undefined,
+                    },
+                });
+
+                return NextResponse.json({ success: true, request: created });
+            }
+
             return NextResponse.json({ error: "Type de requête non supporté ici" }, { status: 400 });
         } catch (error) {
             const msg = error instanceof Error ? error.message : "Erreur serveur";
@@ -196,8 +269,8 @@ export async function PATCH(request: NextRequest) {
     return instrumentApiRoute("governance/requests/PATCH", async () => {
         try {
             const ctx = await getGovernanceContext();
-            if (!ctx || !ctx.isAdmin) {
-                return NextResponse.json({ error: "Accès réservé aux administrateurs" }, { status: 403 });
+            if (!ctx || (!ctx.isAdmin && !ctx.isPromoLeadAny)) {
+                return NextResponse.json({ error: "Accès réservé aux administrateurs ou Chefs de promo" }, { status: 403 });
             }
 
             const body = await request.json();
@@ -228,6 +301,30 @@ export async function PATCH(request: NextRequest) {
         } catch (error) {
             const msg = error instanceof Error ? error.message : "Erreur serveur";
             if (error instanceof Error) noticeError(error, { route: "governance/requests/PATCH" });
+            return NextResponse.json({ error: msg }, { status: 400 });
+        }
+    });
+}
+
+export async function DELETE(request: NextRequest) {
+    return instrumentApiRoute("governance/requests/DELETE", async () => {
+        try {
+            const ctx = await getGovernanceContext();
+            if (!ctx) {
+                return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
+            }
+
+            const { searchParams } = new URL(request.url);
+            const requestId = searchParams.get("requestId") || "";
+            if (!requestId) {
+                return NextResponse.json({ error: "requestId requis" }, { status: 400 });
+            }
+
+            await withdrawGovernanceRequest({ actor: ctx, requestId });
+            return NextResponse.json({ success: true });
+        } catch (error) {
+            const msg = error instanceof Error ? error.message : "Erreur serveur";
+            if (error instanceof Error) noticeError(error, { route: "governance/requests/DELETE" });
             return NextResponse.json({ error: msg }, { status: 400 });
         }
     });

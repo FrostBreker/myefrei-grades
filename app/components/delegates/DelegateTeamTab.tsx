@@ -14,15 +14,28 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
     AlertTriangle,
+    CheckCircle2,
     Crown,
     Loader2,
     Search,
     ShieldCheck,
     Trash2,
+    UserCheck,
     UserPlus,
+    XCircle,
 } from "lucide-react";
-import { DelegateRole, GroupScope } from "@lib/governance/types";
+import { DelegateRole, GovernanceRequest, GroupScope } from "@lib/governance/types";
 import { Cursus } from "@lib/grades/types";
 import { toast } from "@components/ui/ToastProvider";
 
@@ -57,30 +70,49 @@ export default function DelegateTeamTab({
 }: DelegateTeamTabProps) {
     const [roles, setRoles] = useState<DelegateRole[]>([]);
     const [groups, setGroups] = useState<GroupSlot[]>([]);
+    const [pendingApplications, setPendingApplications] = useState<GovernanceRequest[]>([]);
     const [loading, setLoading] = useState(true);
 
     const [selectedGroupKey, setSelectedGroupKey] = useState("");
-    const [selectedRoleType, setSelectedRoleType] = useState<"group_delegate" | "group_deputy">("group_delegate");
+    const [selectedRoleType, setSelectedRoleType] = useState<"group_delegate" | "group_deputy">(
+        "group_delegate"
+    );
     const [userQuery, setUserQuery] = useState("");
     const [searchResults, setSearchResults] = useState<SearchUser[]>([]);
     const [searching, setSearching] = useState(false);
     const [assigningId, setAssigningId] = useState<string | null>(null);
     const [togglingDelegationId, setTogglingDelegationId] = useState<string | null>(null);
+    const [reviewingAppId, setReviewingAppId] = useState<string | null>(null);
+
+    // AlertDialog state for role revocation (replaces window.confirm)
+    const [revokeTarget, setRevokeTarget] = useState<DelegateRole | null>(null);
 
     const loadRoles = useCallback(async () => {
         try {
-            const res = await fetch("/api/governance/roles");
-            const data = await res.json();
-            if (data.success) {
-                setRoles(data.roles || []);
-                setGroups(data.groups || []);
+            const promises: Promise<Response>[] = [fetch("/api/governance/roles")];
+            if (isPromoLeadAny || isAdmin) {
+                promises.push(
+                    fetch("/api/governance/requests?scope=promo&type=delegate_application&status=pending")
+                );
+            }
+            const [rolesRes, appsRes] = await Promise.all(promises);
+            const rolesData = await rolesRes.json();
+            if (rolesData.success) {
+                setRoles(rolesData.roles || []);
+                setGroups(rolesData.groups || []);
+            }
+            if (appsRes) {
+                const appsData = await appsRes.json();
+                if (appsData.success) {
+                    setPendingApplications(appsData.requests || []);
+                }
             }
         } catch {
             toast.error("Erreur lors du chargement de l'équipe");
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [isPromoLeadAny, isAdmin]);
 
     useEffect(() => {
         let cancelled = false;
@@ -100,7 +132,9 @@ export default function DelegateTeamTab({
         const timer = setTimeout(async () => {
             setSearching(true);
             try {
-                const res = await fetch(`/api/governance/users/search?q=${encodeURIComponent(userQuery.trim())}`);
+                const res = await fetch(
+                    `/api/governance/users/search?q=${encodeURIComponent(userQuery.trim())}`
+                );
                 const data = await res.json();
                 if (data.success) setSearchResults(data.users || []);
             } catch {
@@ -158,7 +192,11 @@ export default function DelegateTeamTab({
                 return;
             }
             toast.success(
-                `${targetUser.name} nommé ${selectedRoleType === "group_delegate" ? "Délégué titulaire (Chef de promo)" : "Délégué suppléant"} sur ${chosen.groupe}`
+                `${targetUser.name} nommé ${
+                    selectedRoleType === "group_delegate"
+                        ? "Délégué titulaire (Chef de promo)"
+                        : "Délégué suppléant"
+                } sur ${chosen.groupe}`
             );
             setUserQuery("");
             setSearchResults([]);
@@ -170,10 +208,10 @@ export default function DelegateTeamTab({
         }
     };
 
-    const handleRevoke = async (role: DelegateRole) => {
-        if (!confirm(`Révoquer le rôle de ${role.userName || role.userEmail} (${role.scope.groupe}) ?`)) {
-            return;
-        }
+    const confirmRevoke = async () => {
+        if (!revokeTarget) return;
+        const role = revokeTarget;
+        setRevokeTarget(null);
         try {
             const res = await fetch(`/api/governance/roles?roleId=${encodeURIComponent(role._id)}`, {
                 method: "DELETE",
@@ -220,6 +258,38 @@ export default function DelegateTeamTab({
         }
     };
 
+    const handleReviewApplication = async (
+        req: GovernanceRequest,
+        decision: "approved" | "rejected"
+    ) => {
+        setReviewingAppId(req._id);
+        try {
+            const res = await fetch("/api/governance/requests", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    requestId: req._id,
+                    decision,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                toast.error(data.error || "Impossible de traiter la candidature");
+                return;
+            }
+            toast.success(
+                decision === "approved"
+                    ? data.detail || "Candidature approuvée !"
+                    : "Candidature refusée"
+            );
+            await loadRoles();
+        } catch {
+            toast.error("Erreur réseau");
+        } finally {
+            setReviewingAppId(null);
+        }
+    };
+
     const promosGrouped = useMemo(() => {
         const map = new Map<
             string,
@@ -250,6 +320,70 @@ export default function DelegateTeamTab({
 
     return (
         <div className="space-y-6">
+            {/* Pending Delegate Applications for Promo Leads */}
+            {(isPromoLeadAny || isAdmin) && pendingApplications.length > 0 && (
+                <Card className="border-amber-500/40 bg-amber-500/5">
+                    <CardHeader className="pb-3">
+                        <CardTitle className="text-base flex items-center gap-2">
+                            <UserCheck className="h-5 w-5 text-amber-600" />
+                            Candidatures délégués en attente ({pendingApplications.length})
+                        </CardTitle>
+                        <CardDescription>
+                            Des étudiants se sont portés volontaires sur des groupes de votre promo. Approuvez-les en 1 clic.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-2.5">
+                        {pendingApplications.map((app) => (
+                            <div
+                                key={app._id}
+                                className="rounded-lg border bg-background p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                                <div className="space-y-1 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-semibold text-sm">{app.requesterName}</span>
+                                        <Badge variant="outline">
+                                            {app.scope.filiere} · {app.scope.groupe} ({app.scope.academicYear})
+                                        </Badge>
+                                        <Badge variant="secondary">
+                                            {app.delegateApplicationPayload?.role === "group_deputy"
+                                                ? "Suppléant"
+                                                : "Titulaire"}
+                                        </Badge>
+                                    </div>
+                                    <p className="text-muted-foreground">{app.requesterEmail}</p>
+                                    {(app.delegateApplicationPayload?.motivation || app.reason) && (
+                                        <p className="text-foreground italic">
+                                            « {app.delegateApplicationPayload?.motivation || app.reason} »
+                                        </p>
+                                    )}
+                                </div>
+                                <div className="flex gap-2 shrink-0">
+                                    <Button
+                                        size="sm"
+                                        disabled={reviewingAppId === app._id}
+                                        onClick={() => handleReviewApplication(app, "approved")}
+                                        className="cursor-pointer gap-1"
+                                    >
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        Approuver
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={reviewingAppId === app._id}
+                                        onClick={() => handleReviewApplication(app, "rejected")}
+                                        className="cursor-pointer gap-1"
+                                    >
+                                        <XCircle className="h-3.5 w-3.5" />
+                                        Refuser
+                                    </Button>
+                                </div>
+                            </div>
+                        ))}
+                    </CardContent>
+                </Card>
+            )}
+
             {isPromoLeadAny && (
                 <Card>
                     <CardHeader>
@@ -258,7 +392,8 @@ export default function DelegateTeamTab({
                             Nommer un délégué dans la promo
                         </CardTitle>
                         <CardDescription>
-                            Chaque groupe doit idéalement avoir au moins 1 Délégué titulaire (= Chef de promo) et 1 Délégué suppléant.
+                            Chaque groupe doit idéalement avoir au moins 1 Délégué titulaire (= Chef de promo) et 1
+                            Délégué suppléant.
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-3">
@@ -281,7 +416,9 @@ export default function DelegateTeamTab({
 
                             <Select
                                 value={selectedRoleType}
-                                onValueChange={(v) => setSelectedRoleType(v as "group_delegate" | "group_deputy")}
+                                onValueChange={(v) =>
+                                    setSelectedRoleType(v as "group_delegate" | "group_deputy")
+                                }
                             >
                                 <SelectTrigger>
                                     <SelectValue />
@@ -369,146 +506,190 @@ export default function DelegateTeamTab({
                 </Card>
             ) : (
                 promosGrouped.map((promo) => (
-                <Card key={promo.key}>
-                    <CardHeader className="pb-3">
-                        <CardTitle className="text-base">
-                            {promo.cursus} {promo.filiere} — {promo.academicYear}
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                            {promo.groups.map((g) => {
-                                const groupRoles = roles.filter(
-                                    (r) =>
-                                        r.scope.academicYear === g.academicYear &&
-                                        r.scope.cursus === g.cursus &&
-                                        r.scope.filiere === g.filiere &&
-                                        r.scope.groupe === g.groupe
-                                );
-                                const delegates = groupRoles.filter((r) => r.role === "group_delegate");
-                                const deputies = groupRoles.filter((r) => r.role === "group_deputy");
-                                const canDelegateToDeputy = isMyPrimaryGroup({
-                                    academicYear: g.academicYear,
-                                    cursus: g.cursus,
-                                    filiere: g.filiere,
-                                    groupe: g.groupe,
-                                });
+                    <Card key={promo.key}>
+                        <CardHeader className="pb-3">
+                            <CardTitle className="text-base">
+                                {promo.cursus} {promo.filiere} — {promo.academicYear}
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                {promo.groups.map((g) => {
+                                    const groupRoles = roles.filter(
+                                        (r) =>
+                                            r.scope.academicYear === g.academicYear &&
+                                            r.scope.cursus === g.cursus &&
+                                            r.scope.filiere === g.filiere &&
+                                            r.scope.groupe === g.groupe
+                                    );
+                                    const delegates = groupRoles.filter(
+                                        (r) => r.role === "group_delegate"
+                                    );
+                                    const deputies = groupRoles.filter((r) => r.role === "group_deputy");
+                                    const canDelegateToDeputy = isMyPrimaryGroup({
+                                        academicYear: g.academicYear,
+                                        cursus: g.cursus,
+                                        filiere: g.filiere,
+                                        groupe: g.groupe,
+                                    });
 
-                                return (
-                                    <div key={g.templateId} className="rounded-lg border p-3.5 space-y-3 bg-muted/15">
-                                        <div className="flex items-center justify-between">
-                                            <h3 className="font-semibold text-sm">{g.groupe}</h3>
-                                            {(delegates.length === 0 || deputies.length === 0) && (
-                                                <Badge variant="outline" className="text-[10px] border-amber-500 text-amber-600 gap-1">
-                                                    <AlertTriangle className="h-3 w-3" />
-                                                    Slot vacant
-                                                </Badge>
-                                            )}
-                                        </div>
-
-                                        {/* Titulaire slot */}
-                                        <div className="space-y-1">
-                                            <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1">
-                                                <Crown className="h-3 w-3 text-amber-500" />
-                                                Titulaire (Chef de promo)
-                                            </p>
-                                            {delegates.length === 0 ? (
-                                                <p className="text-xs text-muted-foreground italic">Non assigné</p>
-                                            ) : (
-                                                delegates.map((r) => (
-                                                    <div
-                                                        key={r._id}
-                                                        className="flex items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-xs"
+                                    return (
+                                        <div
+                                            key={g.templateId}
+                                            className="rounded-lg border p-3.5 space-y-3 bg-muted/15"
+                                        >
+                                            <div className="flex items-center justify-between">
+                                                <h3 className="font-semibold text-sm">{g.groupe}</h3>
+                                                {(delegates.length === 0 || deputies.length === 0) && (
+                                                    <Badge
+                                                        variant="outline"
+                                                        className="text-[10px] border-amber-500 text-amber-600 gap-1"
                                                     >
-                                                        <span className="font-medium truncate">
-                                                            {r.userName || r.userEmail}
-                                                        </span>
-                                                        {isPromoLeadAny && (
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-6 w-6 cursor-pointer shrink-0"
-                                                                onClick={() => handleRevoke(r)}
-                                                                title="Révoquer"
-                                                            >
-                                                                <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                                                            </Button>
-                                                        )}
-                                                    </div>
-                                                ))
-                                            )}
-                                        </div>
+                                                        <AlertTriangle className="h-3 w-3" />
+                                                        Slot vacant
+                                                    </Badge>
+                                                )}
+                                            </div>
 
-                                        {/* Suppléant slot */}
-                                        <div className="space-y-1">
-                                            <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                                                Suppléant
-                                            </p>
-                                            {deputies.length === 0 ? (
-                                                <p className="text-xs text-muted-foreground italic">Non assigné</p>
-                                            ) : (
-                                                deputies.map((r) => (
-                                                    <div
-                                                        key={r._id}
-                                                        className="rounded border bg-background px-2.5 py-2 text-xs space-y-2"
-                                                    >
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <div className="min-w-0">
-                                                                <p className="font-medium truncate">
-                                                                    {r.userName || r.userEmail}
-                                                                </p>
-                                                                {r.hasPromoLeadDelegation && (
-                                                                    <Badge
-                                                                        variant="outline"
-                                                                        className="mt-1 text-[10px] px-1.5 py-0 border-amber-500 text-amber-600"
-                                                                    >
-                                                                        Pouvoir Chef de promo actif
-                                                                    </Badge>
-                                                                )}
-                                                            </div>
+                                            {/* Titulaire slot */}
+                                            <div className="space-y-1">
+                                                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1">
+                                                    <Crown className="h-3 w-3 text-amber-500" />
+                                                    Titulaire (Chef de promo)
+                                                </p>
+                                                {delegates.length === 0 ? (
+                                                    <p className="text-xs text-muted-foreground italic">
+                                                        Non assigné
+                                                    </p>
+                                                ) : (
+                                                    delegates.map((r) => (
+                                                        <div
+                                                            key={r._id}
+                                                            className="flex items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-xs"
+                                                        >
+                                                            <span className="font-medium truncate">
+                                                                {r.userName || r.userEmail}
+                                                            </span>
                                                             {isPromoLeadAny && (
                                                                 <Button
                                                                     variant="ghost"
                                                                     size="icon"
                                                                     className="h-6 w-6 cursor-pointer shrink-0"
-                                                                    onClick={() => handleRevoke(r)}
+                                                                    onClick={() => setRevokeTarget(r)}
                                                                     title="Révoquer"
                                                                 >
                                                                     <Trash2 className="h-3.5 w-3.5 text-destructive" />
                                                                 </Button>
                                                             )}
                                                         </div>
+                                                    ))
+                                                )}
+                                            </div>
 
-                                                        {canDelegateToDeputy && (
-                                                            <Button
-                                                                size="sm"
-                                                                variant={r.hasPromoLeadDelegation ? "outline" : "secondary"}
-                                                                disabled={togglingDelegationId === r._id}
-                                                                onClick={() => handleToggleCoDelegation(r)}
-                                                                className="w-full h-7 text-[11px] cursor-pointer"
-                                                            >
-                                                                {togglingDelegationId === r._id ? (
-                                                                    <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                                                                ) : (
-                                                                    <ShieldCheck className="h-3 w-3 mr-1" />
+                                            {/* Suppléant slot */}
+                                            <div className="space-y-1">
+                                                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                                                    Suppléant
+                                                </p>
+                                                {deputies.length === 0 ? (
+                                                    <p className="text-xs text-muted-foreground italic">
+                                                        Non assigné
+                                                    </p>
+                                                ) : (
+                                                    deputies.map((r) => (
+                                                        <div
+                                                            key={r._id}
+                                                            className="rounded border bg-background px-2.5 py-2 text-xs space-y-2"
+                                                        >
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <div className="min-w-0">
+                                                                    <p className="font-medium truncate">
+                                                                        {r.userName || r.userEmail}
+                                                                    </p>
+                                                                    {r.hasPromoLeadDelegation && (
+                                                                        <Badge
+                                                                            variant="outline"
+                                                                            className="mt-1 text-[10px] px-1.5 py-0 border-amber-500 text-amber-600"
+                                                                        >
+                                                                            Pouvoir Chef de promo actif
+                                                                        </Badge>
+                                                                    )}
+                                                                </div>
+                                                                {isPromoLeadAny && (
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        className="h-6 w-6 cursor-pointer shrink-0"
+                                                                        onClick={() => setRevokeTarget(r)}
+                                                                        title="Révoquer"
+                                                                    >
+                                                                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                                                                    </Button>
                                                                 )}
-                                                                {r.hasPromoLeadDelegation
-                                                                    ? "Retirer la co-délégation Chef"
-                                                                    : "Co-déléguer pouvoir Chef de promo"}
-                                                            </Button>
-                                                        )}
-                                                    </div>
-                                                ))
-                                            )}
+                                                            </div>
+
+                                                            {canDelegateToDeputy && (
+                                                                <Button
+                                                                    size="sm"
+                                                                    variant={
+                                                                        r.hasPromoLeadDelegation
+                                                                            ? "outline"
+                                                                            : "secondary"
+                                                                    }
+                                                                    disabled={togglingDelegationId === r._id}
+                                                                    onClick={() => handleToggleCoDelegation(r)}
+                                                                    className="w-full h-7 text-[11px] cursor-pointer"
+                                                                >
+                                                                    {togglingDelegationId === r._id ? (
+                                                                        <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                                                    ) : (
+                                                                        <ShieldCheck className="h-3 w-3 mr-1" />
+                                                                    )}
+                                                                    {r.hasPromoLeadDelegation
+                                                                        ? "Retirer la co-délégation Chef"
+                                                                        : "Co-déléguer pouvoir Chef de promo"}
+                                                                </Button>
+                                                            )}
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </div>
                                         </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </CardContent>
-                </Card>
-            ))
+                                    );
+                                })}
+                            </div>
+                        </CardContent>
+                    </Card>
+                ))
             )}
+
+            {/* Revoke Confirmation AlertDialog */}
+            <AlertDialog
+                open={Boolean(revokeTarget)}
+                onOpenChange={(open) => !open && setRevokeTarget(null)}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Révoquer ce rôle de délégué ?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {revokeTarget
+                                ? `Êtes-vous sûr de vouloir révoquer le rôle de ${
+                                      revokeTarget.userName || revokeTarget.userEmail
+                                  } sur ${revokeTarget.scope.filiere} ${revokeTarget.scope.groupe} ?`
+                                : ""}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel className="cursor-pointer">Annuler</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={confirmRevoke}
+                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer"
+                        >
+                            Révoquer
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }
