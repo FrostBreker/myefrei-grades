@@ -92,6 +92,19 @@ export default function MobilityPage() {
     const [probabilityFilter, setProbabilityFilter] = useState<"all" | "elevee" | "accessible" | "eligible">("all");
     const [sortBy, setSortBy] = useState<"default" | "probability" | "capacity" | "name">("default");
     const [isDirty, setIsDirty] = useState(false);
+    const [avgInputs, setAvgInputs] = useState<{ s1: string; s2: string; s3: string }>({
+        s1: "",
+        s2: "",
+        s3: "",
+    });
+
+    const syncAvgInputsFromProfile = (prof: MobilityProfile) => {
+        setAvgInputs({
+            s1: prof.customAverages.s1 !== null ? String(prof.customAverages.s1) : "",
+            s2: prof.customAverages.s2 !== null ? String(prof.customAverages.s2) : "",
+            s3: prof.customAverages.s3 !== null ? String(prof.customAverages.s3) : "",
+        });
+    };
 
     useEffect(() => {
         let active = true;
@@ -105,6 +118,7 @@ export default function MobilityPage() {
                 if (!active) return;
                 setData(overview);
                 setDraft(overview.profile);
+                syncAvgInputsFromProfile(overview.profile);
                 setLoading(false);
             })
             .catch((err) => {
@@ -171,6 +185,7 @@ export default function MobilityPage() {
             const overview = json as MobilityOverviewResponse;
             setData(overview);
             setDraft(overview.profile);
+            syncAvgInputsFromProfile(overview.profile);
             setIsDirty(false);
             setSaveMessage("Vœux et profil enregistrés !");
             toast.success("Vœux et profil de mobilité enregistrés !");
@@ -198,38 +213,82 @@ export default function MobilityPage() {
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [isDirty, saving, handleSave]);
 
+    useEffect(() => {
+        if (!isDirty) return;
+        const onBeforeUnload = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = "";
+        };
+        window.addEventListener("beforeunload", onBeforeUnload);
+        return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    }, [isDirty]);
+
     const handleOrientationSelect = (orientation: MobilityOrientation) => {
         if (!draft) return;
         const selectedMajor = data?.majors.find((m) => m.slug === draft.majorSlug);
         const keepMajor = selectedMajor && selectedMajor.track === orientation;
-        const next: MobilityProfile = {
-            ...draft,
+        updateDraft((prev) => ({
+            ...prev,
             orientation,
-            majorSlug: keepMajor ? draft.majorSlug : null,
-            minorSlug: orientation === "CLASSIQUE" ? draft.minorSlug : null,
-        };
-        setDraft(next);
-        void handleSave(next);
+            majorSlug: keepMajor ? prev.majorSlug : null,
+            minorSlug: orientation === "CLASSIQUE" ? prev.minorSlug : null,
+        }));
     };
 
     const handleMajorSelect = (majorSlug: string | null) => {
-        if (!draft) return;
-        const next: MobilityProfile = {
-            ...draft,
-            majorSlug: draft.majorSlug === majorSlug ? null : majorSlug,
-        };
-        setDraft(next);
-        void handleSave(next);
+        updateDraft((prev) => ({
+            ...prev,
+            majorSlug: prev.majorSlug === majorSlug ? null : majorSlug,
+        }));
     };
 
     const handleMinorSelect = (minorSlug: string) => {
-        if (!draft) return;
-        const next: MobilityProfile = {
-            ...draft,
+        updateDraft((prev) => ({
+            ...prev,
             minorSlug: minorSlug === "__none__" ? null : minorSlug,
-        };
-        setDraft(next);
-        void handleSave(next);
+        }));
+    };
+
+    const handleAverageInputChange = (field: "s1" | "s2" | "s3", rawValue: string) => {
+        const normalized = rawValue.replace(",", ".");
+        if (normalized !== "" && !/^\d{0,2}(\.\d{0,2})?$/.test(normalized)) {
+            return;
+        }
+        setAvgInputs((prev) => ({...prev, [field]: normalized}));
+
+        if (normalized === "" || normalized === ".") {
+            updateDraft((prev) => ({
+                ...prev,
+                customAverages: {...prev.customAverages, [field]: null},
+            }));
+            return;
+        }
+
+        const parsed = Number(normalized);
+        if (!Number.isFinite(parsed)) return;
+        const clamped = Math.max(0, Math.min(20, parsed));
+        if (clamped !== parsed) {
+            setAvgInputs((prev) => ({...prev, [field]: String(clamped)}));
+        }
+        updateDraft((prev) => ({
+            ...prev,
+            customAverages: {...prev.customAverages, [field]: clamped},
+        }));
+    };
+
+    const handleAverageInputBlur = (field: "s1" | "s2" | "s3") => {
+        const raw = avgInputs[field].trim();
+        if (raw === "" || raw === ".") {
+            setAvgInputs((prev) => ({...prev, [field]: ""}));
+            return;
+        }
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed)) {
+            setAvgInputs((prev) => ({...prev, [field]: ""}));
+            return;
+        }
+        const clamped = Math.max(0, Math.min(20, Math.round(parsed * 100) / 100));
+        setAvgInputs((prev) => ({...prev, [field]: String(clamped)}));
     };
 
     const addWish = (slug: string) => {
@@ -257,9 +316,18 @@ export default function MobilityPage() {
     };
 
     const autoFillWishes = () => {
-        if (!data) return;
-        const openSlugs = data.destinations.filter((d) => d.isOpen).map((d) => d.slug);
-        updateDraft((prev) => ({...prev, wishes: openSlugs.slice(0, 8)}));
+        if (!data || !liveEval) return;
+        const statusRank = (slug: string): number => {
+            const st = liveEval.destinations[slug]?.eligibility.status;
+            if (st === "eligible") return 0;
+            if (st === "warning") return 1;
+            return 2;
+        };
+        const prioritizedSlugs = data.destinations
+            .filter((d) => d.isOpen)
+            .sort((a, b) => statusRank(a.slug) - statusRank(b.slug))
+            .map((d) => d.slug);
+        updateDraft((prev) => ({...prev, wishes: prioritizedSlugs.slice(0, 8)}));
     };
 
     if (loading) {
@@ -283,6 +351,11 @@ export default function MobilityPage() {
     if (!data || !draft || !liveEval) return null;
 
     const {orientationBreakdown, autoAverages, destinations, majors, minors, majorBreakdown, minorBreakdown, liveStats} = data;
+    const openDestinationsCount = destinations.filter((d) => d.isOpen).length;
+    const isUsingLocalSimulation =
+        draft.customAverages.s1 !== null ||
+        draft.customAverages.s2 !== null ||
+        draft.customAverages.s3 !== null;
     const fisaMajors = majors.filter((m) => m.track === "APPRENTISSAGE" && m.isOpen);
     const classiqueMajors = majors.filter((m) => m.track === "CLASSIQUE" && m.isOpen);
     const majorCountBySlug = new Map(majorBreakdown.map((item) => [item.slug, item.count]));
@@ -426,7 +499,7 @@ export default function MobilityPage() {
                                     )}
                                 </div>
                                 <p className="text-xs text-muted-foreground">
-                                    Départ en mobilité de groupe au Semestre 5 parmi les 10 destinations partenaires.
+                                    Départ en mobilité de groupe au Semestre 5 parmi les {openDestinationsCount} destination{openDestinationsCount > 1 ? "s" : ""} partenaire{openDestinationsCount > 1 ? "s" : ""}.
                                 </p>
                             </button>
 
@@ -733,7 +806,14 @@ export default function MobilityPage() {
 
                             <Card>
                                 <CardContent className="p-4">
-                                    <div className="text-xs text-muted-foreground">Simulation Pool P2 Live</div>
+                                    <div className="text-xs text-muted-foreground flex items-center justify-between gap-1">
+                                        <span>Simulation Pool P2 Live</span>
+                                        {isDirty && (
+                                            <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-600 dark:text-amber-400 shrink-0">
+                                                Basé sur tes vœux enregistrés
+                                            </Badge>
+                                        )}
+                                    </div>
                                     <div className="text-lg font-bold mt-1 truncate text-emerald-600 dark:text-emerald-400">
                                         {liveAssignedDest
                                             ? `${liveAssignedDest.flag} ${liveAssignedDest.city}`
@@ -760,8 +840,13 @@ export default function MobilityPage() {
                                             Parcours &amp; Moyennes
                                         </CardTitle>
                                         <CardDescription className="text-xs">
-                                            Pré-rempli depuis tes notes MyEFREI Grades. Modifie une moyenne pour simuler !
+                                            Pré-rempli depuis tes notes MyEFREI Grades. Modifie une moyenne pour simuler localement (n&apos;affecte pas le Pool Live P2).
                                         </CardDescription>
+                                        {isUsingLocalSimulation && (
+                                            <Badge variant="outline" className="w-fit mt-1.5 text-[10px] border-indigo-500/40 text-indigo-600 dark:text-indigo-400">
+                                                Mode simulation personnel — n&apos;affecte pas le Pool Live P2
+                                            </Badge>
+                                        )}
                                     </CardHeader>
                                     <CardContent className="space-y-3">
                                         <div className="space-y-1.5">
@@ -788,19 +873,12 @@ export default function MobilityPage() {
                                                 <div className="space-y-1">
                                                     <Label className="text-xs">Moy. S1</Label>
                                                     <Input
-                                                        type="number"
-                                                        step="0.01"
-                                                        min="0"
-                                                        max="20"
+                                                        type="text"
+                                                        inputMode="decimal"
                                                         placeholder={autoAverages.s1 !== null ? autoAverages.s1.toFixed(2) : "Ex: 13.5"}
-                                                        value={draft.customAverages.s1 ?? ""}
-                                                        onChange={(e) => {
-                                                            const val = e.target.value === "" ? null : Number(e.target.value);
-                                                            updateDraft((prev) => ({
-                                                                ...prev,
-                                                                customAverages: {...prev.customAverages, s1: val},
-                                                            }));
-                                                        }}
+                                                        value={avgInputs.s1}
+                                                        onChange={(e) => handleAverageInputChange("s1", e.target.value)}
+                                                        onBlur={() => handleAverageInputBlur("s1")}
                                                     />
                                                 </div>
                                             )}
@@ -809,19 +887,12 @@ export default function MobilityPage() {
                                                 <div className="space-y-1">
                                                     <Label className="text-xs">Moy. S2</Label>
                                                     <Input
-                                                        type="number"
-                                                        step="0.01"
-                                                        min="0"
-                                                        max="20"
+                                                        type="text"
+                                                        inputMode="decimal"
                                                         placeholder={autoAverages.s2 !== null ? autoAverages.s2.toFixed(2) : "Ex: 13.2"}
-                                                        value={draft.customAverages.s2 ?? ""}
-                                                        onChange={(e) => {
-                                                            const val = e.target.value === "" ? null : Number(e.target.value);
-                                                            updateDraft((prev) => ({
-                                                                ...prev,
-                                                                customAverages: {...prev.customAverages, s2: val},
-                                                            }));
-                                                        }}
+                                                        value={avgInputs.s2}
+                                                        onChange={(e) => handleAverageInputChange("s2", e.target.value)}
+                                                        onBlur={() => handleAverageInputBlur("s2")}
                                                     />
                                                 </div>
                                             )}
@@ -829,37 +900,29 @@ export default function MobilityPage() {
                                             <div className="space-y-1">
                                                 <Label className="text-xs">Moy. S3</Label>
                                                 <Input
-                                                    type="number"
-                                                    step="0.01"
-                                                    min="0"
-                                                    max="20"
+                                                    type="text"
+                                                    inputMode="decimal"
                                                     placeholder={autoAverages.s3 !== null ? autoAverages.s3.toFixed(2) : "Simuler"}
-                                                    value={draft.customAverages.s3 ?? ""}
-                                                    onChange={(e) => {
-                                                        const val = e.target.value === "" ? null : Number(e.target.value);
-                                                        updateDraft((prev) => ({
-                                                            ...prev,
-                                                            customAverages: {...prev.customAverages, s3: val},
-                                                        }));
-                                                    }}
+                                                    value={avgInputs.s3}
+                                                    onChange={(e) => handleAverageInputChange("s3", e.target.value)}
+                                                    onBlur={() => handleAverageInputBlur("s3")}
                                                 />
                                             </div>
                                         </div>
 
-                                        {(draft.customAverages.s1 !== null ||
-                                            draft.customAverages.s2 !== null ||
-                                            draft.customAverages.s3 !== null) && (
+                                        {isUsingLocalSimulation && (
                                             <Button
                                                 type="button"
                                                 variant="ghost"
                                                 size="sm"
                                                 className="h-7 text-xs w-full cursor-pointer"
-                                                onClick={() =>
+                                                onClick={() => {
+                                                    setAvgInputs({s1: "", s2: "", s3: ""});
                                                     updateDraft((prev) => ({
                                                         ...prev,
                                                         customAverages: {s1: null, s2: null, s3: null},
-                                                    }))
-                                                }
+                                                    }));
+                                                }}
                                             >
                                                 Réutiliser mes moyennes automatiques
                                             </Button>
@@ -1102,33 +1165,33 @@ export default function MobilityPage() {
                                                                         type="button"
                                                                         variant="ghost"
                                                                         size="icon"
-                                                                        className="h-7 w-7 cursor-pointer"
+                                                                        className="h-9 w-9 cursor-pointer"
                                                                         disabled={idx === 0}
                                                                         onClick={() => moveWish(idx, -1)}
                                                                         title="Monter"
                                                                     >
-                                                                        <ArrowUp className="h-3.5 w-3.5"/>
+                                                                        <ArrowUp className="h-4 w-4"/>
                                                                     </Button>
                                                                     <Button
                                                                         type="button"
                                                                         variant="ghost"
                                                                         size="icon"
-                                                                        className="h-7 w-7 cursor-pointer"
+                                                                        className="h-9 w-9 cursor-pointer"
                                                                         disabled={idx === draft.wishes.length - 1}
                                                                         onClick={() => moveWish(idx, 1)}
                                                                         title="Descendre"
                                                                     >
-                                                                        <ArrowDown className="h-3.5 w-3.5"/>
+                                                                        <ArrowDown className="h-4 w-4"/>
                                                                     </Button>
                                                                     <Button
                                                                         type="button"
                                                                         variant="ghost"
                                                                         size="icon"
-                                                                        className="h-7 w-7 text-muted-foreground hover:text-destructive cursor-pointer"
+                                                                        className="h-9 w-9 text-muted-foreground hover:text-destructive cursor-pointer"
                                                                         onClick={() => removeWish(slug)}
                                                                         title="Retirer"
                                                                     >
-                                                                        <Trash2 className="h-3.5 w-3.5"/>
+                                                                        <Trash2 className="h-4 w-4"/>
                                                                     </Button>
                                                                 </div>
                                                             </div>

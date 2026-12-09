@@ -1,13 +1,14 @@
 "use client";
 
-import {useEffect, useState} from "react";
+import {useTransition} from "react";
+import {useRouter} from "next/navigation";
 import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card";
 import {Button} from "@/components/ui/button";
-import {ExternalLink, Loader2, Tag, History, RefreshCw} from "lucide-react";
+import {ExternalLink, Tag, History, RefreshCw} from "lucide-react";
 import {Badge} from "@/components/ui/badge";
 import ReactMarkdown from "react-markdown";
 
-interface GitHubRelease {
+export interface GitHubRelease {
     id: number;
     tag_name: string;
     name: string;
@@ -17,96 +18,20 @@ interface GitHubRelease {
     prerelease: boolean;
 }
 
-const GITHUB_REPO = "myefrei-grades";
-const GITHUB_OWNER = "FrostBreker";
+interface ChangelogsPageProps {
+    initialReleases: GitHubRelease[];
+    initialError?: string | null;
+}
 
-export function ChangelogsPage() {
-    const [releases, setReleases] = useState<GitHubRelease[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+export function ChangelogsPage({initialReleases, initialError = null}: ChangelogsPageProps) {
+    const router = useRouter();
+    const [isPending, startTransition] = useTransition();
 
-    const fetchReleases = async () => {
-        setLoading(true);
-        setError(null);
-
-        try {
-            const response = await fetch(
-                `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
-                {
-                    headers: {
-                        Accept: "application/vnd.github.v3+json",
-                    },
-                }
-            );
-
-            if (!response.ok) {
-                if (response.status === 404) {
-                    setError("Repository non trouvé");
-                } else if (response.status === 403) {
-                    setError("Limite d'API atteinte. Réessayez plus tard.");
-                } else {
-                    setError("Erreur lors de la récupération des releases");
-                }
-                setLoading(false);
-                return;
-            }
-
-            const data: GitHubRelease[] = await response.json();
-            setReleases(data);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Une erreur est survenue");
-        } finally {
-            setLoading(false);
-        }
+    const handleRefresh = () => {
+        startTransition(() => {
+            router.refresh();
+        });
     };
-
-    useEffect(() => {
-        let cancelled = false;
-        const loadReleases = async () => {
-            try {
-                const response = await fetch(
-                    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
-                    {
-                        headers: {
-                            Accept: "application/vnd.github.v3+json",
-                        },
-                    }
-                );
-
-                if (cancelled) return;
-
-                if (!response.ok) {
-                    if (response.status === 404) {
-                        setError("Repository non trouvé");
-                    } else if (response.status === 403) {
-                        setError("Limite d'API atteinte. Réessayez plus tard.");
-                    } else {
-                        setError("Erreur lors de la récupération des releases");
-                    }
-                    setLoading(false);
-                    return;
-                }
-
-                const data: GitHubRelease[] = await response.json();
-                if (!cancelled) {
-                    setReleases(data);
-                }
-            } catch (err) {
-                if (!cancelled) {
-                    setError(err instanceof Error ? err.message : "Une erreur est survenue");
-                }
-            } finally {
-                if (!cancelled) {
-                    setLoading(false);
-                }
-            }
-        };
-
-        void loadReleases();
-        return () => {
-            cancelled = true;
-        };
-    }, []);
 
     const formatDate = (dateString: string) => {
         return new Date(dateString).toLocaleDateString("fr-FR", {
@@ -131,33 +56,27 @@ export function ChangelogsPage() {
                 <Button
                     variant="outline"
                     size="sm"
-                    onClick={fetchReleases}
-                    disabled={loading}
+                    onClick={handleRefresh}
+                    disabled={isPending}
                     className="gap-2 w-full sm:w-auto cursor-pointer"
                 >
-                    <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`}/>
+                    <RefreshCw className={`h-4 w-4 ${isPending ? "animate-spin" : ""}`}/>
                     Actualiser
                 </Button>
             </div>
 
-            {loading && (
-                <div className="flex items-center justify-center py-12 sm:py-16">
-                    <Loader2 className="h-8 w-8 sm:h-10 sm:w-10 animate-spin text-muted-foreground"/>
-                </div>
-            )}
-
-            {error && (
+            {initialError && (
                 <Card className="border-destructive">
                     <CardContent className="flex flex-col items-center justify-center py-8 sm:py-12 px-4">
-                        <p className="text-red-500 mb-4 text-base sm:text-lg text-center">{error}</p>
-                        <Button variant="outline" onClick={fetchReleases} className={"cursor-pointer"}>
+                        <p className="text-red-500 mb-4 text-base sm:text-lg text-center">{initialError}</p>
+                        <Button variant="outline" onClick={handleRefresh} disabled={isPending} className="cursor-pointer">
                             Réessayer
                         </Button>
                     </CardContent>
                 </Card>
             )}
 
-            {!loading && !error && releases.length === 0 && (
+            {!initialError && initialReleases.length === 0 && (
                 <Card>
                     <CardContent className="flex items-center justify-center py-8 sm:py-12 px-4">
                         <p className="text-muted-foreground text-base sm:text-lg text-center">
@@ -167,9 +86,9 @@ export function ChangelogsPage() {
                 </Card>
             )}
 
-            {!loading && !error && releases.length > 0 && (
+            {!initialError && initialReleases.length > 0 && (
                 <div className="space-y-4 sm:space-y-6">
-                    {releases.map((release, index) => (
+                    {initialReleases.map((release, index) => (
                         <Card
                             key={release.id}
                             className={index === 0 ? "border-primary/50 shadow-md" : ""}
@@ -215,7 +134,7 @@ export function ChangelogsPage() {
                                 </div>
                             </CardHeader>
                             <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6 pt-0">
-                                <div className="prose prose-sm dark:prose-invert max-w-none text-foreground">
+                                <div className="max-w-none text-foreground">
                                     {release.body ? (
                                         <ReactMarkdown
                                             components={{
