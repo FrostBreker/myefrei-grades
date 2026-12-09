@@ -154,7 +154,7 @@ export default function SetupPage() {
             try {
                 const [profileRes, templatesRes] = await Promise.all([
                     fetch("/api/user/profile"),
-                    fetch("/api/admin/year-templates")
+                    fetch("/api/admin/year-templates?summary=true")
                 ]);
 
                 if (profileRes.ok) {

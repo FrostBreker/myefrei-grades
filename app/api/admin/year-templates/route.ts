@@ -1,6 +1,7 @@
 import {NextResponse} from "next/server";
 import {
     getAllYearTemplates,
+    getAllYearTemplateSummaries,
     createYearTemplate,
     updateYearTemplate,
     deleteYearTemplate
@@ -12,11 +13,27 @@ import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 /**
  * GET - Get all year templates
  */
-export async function GET() {
+export async function GET(request: Request) {
     return instrumentApiRoute('admin/year-templates/GET', async () => {
         try {
             const {errorResponse} = await requireAuth();
             if (errorResponse) return errorResponse;
+
+            const { searchParams } = new URL(request.url);
+            if (searchParams.get("summary") === "true") {
+                const templates = await getAllYearTemplateSummaries();
+                return NextResponse.json(
+                    {
+                        success: true,
+                        templates
+                    },
+                    {
+                        headers: {
+                            "Cache-Control": "private, max-age=30"
+                        }
+                    }
+                );
+            }
 
             const templates = await getAllYearTemplates();
 

@@ -1,7 +1,19 @@
 // Lazy-load newrelic to avoid initialization during build
 let newrelicModule: typeof import('newrelic') | null = null;
 
+const isNewRelicEnabled =
+    process.env.NODE_ENV === 'production' ||
+    process.env.ENABLE_NEW_RELIC === 'true'
+
+const isConfigured = Boolean(process.env.NEW_RELIC_LICENSE_KEY)
+
+// Only use New Relic if it's both enabled and configured
+const shouldUseNewRelic = isNewRelicEnabled && isConfigured
+
 function getNewRelic() {
+    if (!shouldUseNewRelic) {
+        return null;
+    }
     if (!newrelicModule && typeof window === 'undefined') {
         try {
             // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -13,15 +25,6 @@ function getNewRelic() {
     }
     return newrelicModule;
 }
-
-const isNewRelicEnabled =
-    process.env.NODE_ENV === 'production' ||
-    process.env.ENABLE_NEW_RELIC === 'true'
-
-const isConfigured = Boolean(process.env.NEW_RELIC_LICENSE_KEY)
-
-// Only use New Relic if it's both enabled and configured
-const shouldUseNewRelic = isNewRelicEnabled && isConfigured
 
 export function addCustomAttribute(key: string, value: string | number | boolean) {
     const nr = getNewRelic();

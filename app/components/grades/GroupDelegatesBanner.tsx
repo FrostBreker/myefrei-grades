@@ -57,6 +57,17 @@ export interface GroupDelegatesBannerProps {
     semester?: number;
 }
 
+interface PublicDelegatesPayload {
+    delegates: PublicDelegate[];
+    primaryVacant: boolean;
+    templateVersion: number | null;
+    announcements: PublicAnnouncement[];
+    hasPendingApplication: boolean;
+}
+
+const PUBLIC_DELEGATES_CACHE_TTL_MS = 60_000;
+const publicDelegatesCache = new Map<string, { data: PublicDelegatesPayload; expiresAt: number }>();
+
 export default function GroupDelegatesBanner({
     academicYear,
     cursus,
@@ -84,7 +95,19 @@ export default function GroupDelegatesBanner({
     const [applyMotivation, setApplyMotivation] = useState("");
     const [sendingApply, setSendingApply] = useState(false);
 
+    const cacheKey = `${academicYear}::${cursus}::${filiere}::${groupe}`;
+
     const loadPublicData = useCallback(async () => {
+        const cached = publicDelegatesCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+            setDelegates(cached.data.delegates);
+            setPrimaryVacant(cached.data.primaryVacant);
+            setTemplateVersion(cached.data.templateVersion);
+            setAnnouncements(cached.data.announcements);
+            setHasPendingApplication(cached.data.hasPendingApplication);
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         try {
             const params = new URLSearchParams({ academicYear, cursus, filiere, groupe });
@@ -92,18 +115,29 @@ export default function GroupDelegatesBanner({
             if (!res.ok) return;
             const data = await res.json();
             if (data.success) {
-                setDelegates(data.delegates || []);
-                setPrimaryVacant(Boolean(data.primaryVacant));
-                setTemplateVersion(data.templateVersion ?? null);
-                setAnnouncements(data.announcements || []);
-                setHasPendingApplication(Boolean(data.hasPendingApplication));
+                const payload: PublicDelegatesPayload = {
+                    delegates: data.delegates || [],
+                    primaryVacant: Boolean(data.primaryVacant),
+                    templateVersion: data.templateVersion ?? null,
+                    announcements: data.announcements || [],
+                    hasPendingApplication: Boolean(data.hasPendingApplication),
+                };
+                publicDelegatesCache.set(cacheKey, {
+                    data: payload,
+                    expiresAt: Date.now() + PUBLIC_DELEGATES_CACHE_TTL_MS,
+                });
+                setDelegates(payload.delegates);
+                setPrimaryVacant(payload.primaryVacant);
+                setTemplateVersion(payload.templateVersion);
+                setAnnouncements(payload.announcements);
+                setHasPendingApplication(payload.hasPendingApplication);
             }
         } catch {
             // silent fail — non-blocking banner
         } finally {
             setLoading(false);
         }
-    }, [academicYear, cursus, filiere, groupe]);
+    }, [academicYear, cursus, filiere, groupe, cacheKey]);
 
     useEffect(() => {
         void loadPublicData();

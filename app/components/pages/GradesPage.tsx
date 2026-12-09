@@ -32,6 +32,7 @@ import PathAnnualSummaryCard from "@components/grades/PathAnnualSummaryCard";
 import AddAcademicPath from "@components/dialogs/AddAcademicPath";
 import ChangeAcademicPath from "@components/dialogs/ChangeAcademicPath";
 import RequestNewPathDialog from "@components/dialogs/RequestNewPathDialog";
+import GroupDelegatesBanner from "@components/grades/GroupDelegatesBanner";
 
 interface GradesPageProps {
     initialProfile: AcademicProfile;
@@ -435,6 +436,17 @@ export default function GradesPage({
                             </div>
                         </CardContent>
                     </Card>
+
+                    {activePath && (
+                        <div className="mt-4">
+                            <GroupDelegatesBanner
+                                academicYear={activePath.academicYear}
+                                cursus={activePath.cursus}
+                                filiere={activePath.filiere}
+                                groupe={activePath.groupe}
+                            />
+                        </div>
+                    )}
                 </div>
 
                 {/* Reconciled official rankings from past years not yet added to the student's profile */}

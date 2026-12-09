@@ -10,6 +10,77 @@ import {
 } from "./types";
 
 const COLLECTION_NAME = "academicYearTemplates";
+const SUMMARY_CACHE_TTL_MS = 60_000;
+
+export interface YearTemplateSummary {
+    _id: string;
+    cursus: Cursus;
+    filiere: Filiere;
+    groupe: Groupe;
+    academicYear: string;
+    branches: Branch[];
+    semesters: { semester: number }[];
+}
+
+declare global {
+    var _yearTemplateSummaryCache:
+        | { data: YearTemplateSummary[]; expiresAt: number }
+        | undefined;
+}
+
+export function invalidateYearTemplateSummaryCache(): void {
+    global._yearTemplateSummaryCache = undefined;
+}
+
+/**
+ * Lightweight projected + cached catalog of all year templates (for /setup, AddAcademicPath, ChangeAcademicPath).
+ * Avoids transferring megabytes of nested UE/Module/Grade trees on every dialog open.
+ */
+export async function getAllYearTemplateSummaries(): Promise<YearTemplateSummary[]> {
+    const now = Date.now();
+    if (global._yearTemplateSummaryCache && global._yearTemplateSummaryCache.expiresAt > now) {
+        return global._yearTemplateSummaryCache.data;
+    }
+
+    const client = await clientPromise;
+    const db = client.db();
+
+    const docs = await db
+        .collection<AcademicYearTemplateDB>(COLLECTION_NAME)
+        .find(
+            {},
+            {
+                projection: {
+                    _id: 1,
+                    cursus: 1,
+                    filiere: 1,
+                    groupe: 1,
+                    academicYear: 1,
+                    branches: 1,
+                    "semesters.semester": 1,
+                },
+            }
+        )
+        .sort({ academicYear: -1, cursus: 1, filiere: 1 })
+        .toArray();
+
+    const summaries: YearTemplateSummary[] = docs.map((t) => ({
+        _id: t._id.toString(),
+        cursus: t.cursus,
+        filiere: t.filiere,
+        groupe: t.groupe,
+        academicYear: t.academicYear,
+        branches: t.branches || [],
+        semesters: (t.semesters || []).map((s) => ({ semester: s.semester })),
+    }));
+
+    global._yearTemplateSummaryCache = {
+        data: summaries,
+        expiresAt: now + SUMMARY_CACHE_TTL_MS,
+    };
+
+    return summaries;
+}
 
 /**
  * Generate unique code for year template
@@ -136,6 +207,8 @@ export async function createYearTemplate(
     const result = await db.collection<Omit<AcademicYearTemplateDB, '_id'>>(COLLECTION_NAME)
         .insertOne(newTemplate);
 
+    invalidateYearTemplateSummaryCache();
+
     return {
         ...newTemplate,
         _id: result.insertedId.toString()
@@ -180,6 +253,8 @@ export async function updateYearTemplate(
 
     if (!result.value) return null;
 
+    invalidateYearTemplateSummaryCache();
+
     return {
         ...result.value,
         _id: result.value._id.toString()
@@ -195,6 +270,10 @@ export async function deleteYearTemplate(templateId: string): Promise<boolean> {
 
     const result = await db.collection<AcademicYearTemplateDB>(COLLECTION_NAME)
         .deleteOne({_id: new ObjectId(templateId)});
+
+    if (result.deletedCount > 0) {
+        invalidateYearTemplateSummaryCache();
+    }
 
     return result.deletedCount > 0;
 }
