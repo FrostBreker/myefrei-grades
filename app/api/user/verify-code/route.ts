@@ -82,14 +82,31 @@ export async function POST(request: NextRequest) {
                 }, { status: 400 });
             }
 
+            // Atomically reserve one attempt BEFORE comparing the code, so parallel
+            // requests cannot bypass the 5-attempt limit.
+            const reserved = await db.collection('users').findOneAndUpdate(
+                {
+                    _id: user._id,
+                    verificationCode: { $exists: true },
+                    $or: [
+                        { verificationAttempts: { $exists: false } },
+                        { verificationAttempts: null },
+                        { verificationAttempts: { $lt: 5 } },
+                    ],
+                },
+                { $inc: { verificationAttempts: 1 } },
+                { returnDocument: 'after' }
+            );
+            const attemptDoc = reserved.value;
+            if (!attemptDoc) {
+                return NextResponse.json({
+                    error: "Trop de tentatives échouées. Demande un nouveau code."
+                }, { status: 429 });
+            }
+
             // Verify the code
-            if (user.verificationCode !== codeNumber) {
-                // Increment failed attempts counter
-                await db.collection('users').updateOne(
-                    { _id: user._id },
-                    { $inc: { verificationAttempts: 1 } }
-                );
-                const attemptsLeft = 5 - ((user.verificationAttempts || 0) + 1);
+            if (attemptDoc.verificationCode !== codeNumber) {
+                const attemptsLeft = 5 - (attemptDoc.verificationAttempts || 0);
                 return NextResponse.json({
                     error: attemptsLeft > 0
                         ? `Code incorrect. ${attemptsLeft} tentative${attemptsLeft > 1 ? 's' : ''} restante${attemptsLeft > 1 ? 's' : ''}.`

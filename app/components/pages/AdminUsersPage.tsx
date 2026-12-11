@@ -45,6 +45,8 @@ import {
     AlertCircle,
     ShieldCheck,
     Ban,
+    KeyRound,
+    Copy,
 } from "lucide-react";
 import { getCurrentAcademicYear } from "@lib/grades/utils";
 import { UserRankingStatus } from "@lib/user/types";
@@ -94,6 +96,42 @@ export default function AdminUsersPage() {
         academicYear: getCurrentAcademicYear(),
     });
     const [savingPath, setSavingPath] = useState(false);
+    const [magicLinkUser, setMagicLinkUser] = useState<User | null>(null);
+    const [magicLink, setMagicLink] = useState<{ url: string; expiresAt: string } | null>(null);
+    const [generatingLink, setGeneratingLink] = useState(false);
+
+    const openMagicLinkDialog = (user: User) => {
+        setMagicLink(null);
+        setMagicLinkUser(user);
+    };
+
+    const handleGenerateMagicLink = async () => {
+        if (!magicLinkUser) return;
+        setGeneratingLink(true);
+        try {
+            const response = await fetch(`/api/admin/users/${magicLinkUser._id}/magic-link`, { method: "POST" });
+            const data = await response.json();
+            if (response.ok && data.success) {
+                setMagicLink({ url: data.url, expiresAt: data.expiresAt });
+            } else {
+                toast.error(data.error || "Impossible de générer le lien");
+            }
+        } catch {
+            toast.error("Erreur réseau");
+        } finally {
+            setGeneratingLink(false);
+        }
+    };
+
+    const handleCopyMagicLink = async () => {
+        if (!magicLink) return;
+        try {
+            await navigator.clipboard.writeText(magicLink.url);
+            toast.success("Lien copié");
+        } catch {
+            toast.error("Copie impossible, sélectionne le lien manuellement");
+        }
+    };
 
     const loadUsers = useCallback(async (pageNum: number, limitNum: number, searchTerm: string) => {
         setLoading(true);
@@ -382,7 +420,18 @@ export default function AdminUsersPage() {
                                                     <TableCell className="text-sm">
                                                         {formatDate(user.lastLogin)}
                                                     </TableCell>
-                                                    <TableCell className="text-right">
+                                                    <TableCell className="text-right space-x-2 whitespace-nowrap">
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            onClick={() => openMagicLinkDialog(user)}
+                                                            className="gap-1.5 cursor-pointer"
+                                                            title="Générer un lien de connexion"
+                                                        >
+                                                            <KeyRound className="h-3.5 w-3.5" />
+                                                            Lien
+                                                        </Button>
                                                         <Button
                                                             type="button"
                                                             variant="outline"
@@ -457,6 +506,16 @@ export default function AdminUsersPage() {
                                                 <Pencil className="h-3.5 w-3.5" />
                                                 Modifier le parcours
                                             </Button>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => openMagicLinkDialog(user)}
+                                                className="w-full gap-1.5 cursor-pointer"
+                                            >
+                                                <KeyRound className="h-3.5 w-3.5" />
+                                                Générer un lien de connexion
+                                            </Button>
                                         </div>
                                     ))}
                                 </div>
@@ -493,6 +552,81 @@ export default function AdminUsersPage() {
                         </div>
                     </div>
                 )}
+                {/* Admin Magic Link Dialog */}
+                <Dialog
+                    open={magicLinkUser !== null}
+                    onOpenChange={(open) => {
+                        if (!open) {
+                            setMagicLinkUser(null);
+                            setMagicLink(null);
+                        }
+                    }}
+                >
+                    <DialogContent className="max-w-md">
+                        <DialogHeader>
+                            <DialogTitle>Lien de connexion</DialogTitle>
+                            <DialogDescription>
+                                {magicLinkUser
+                                    ? `${magicLinkUser.firstName} ${magicLinkUser.lastName}`.trim() || magicLinkUser.email
+                                    : ""}
+                                {" — "}Lien à usage unique, valable 24 h, qui connecte directement à ce compte.
+                                Envoie-le uniquement à l&apos;étudiant concerné. La génération est inscrite au journal d&apos;audit.
+                            </DialogDescription>
+                        </DialogHeader>
+                        {magicLink ? (
+                            <div className="space-y-2">
+                                <Label htmlFor="magic-link-url">Lien</Label>
+                                <div className="flex gap-2">
+                                    <Input
+                                        id="magic-link-url"
+                                        readOnly
+                                        value={magicLink.url}
+                                        onFocus={(e) => e.currentTarget.select()}
+                                        className="font-mono text-xs"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        onClick={() => void handleCopyMagicLink()}
+                                        className="cursor-pointer shrink-0"
+                                        title="Copier"
+                                    >
+                                        <Copy className="h-4 w-4" />
+                                    </Button>
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                    Expire le {new Date(magicLink.expiresAt).toLocaleString("fr-FR")}.
+                                </p>
+                            </div>
+                        ) : null}
+                        <DialogFooter>
+                            {magicLink ? (
+                                <Button
+                                    type="button"
+                                    onClick={() => {
+                                        setMagicLinkUser(null);
+                                        setMagicLink(null);
+                                    }}
+                                    className="cursor-pointer"
+                                >
+                                    Fermer
+                                </Button>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    onClick={() => void handleGenerateMagicLink()}
+                                    disabled={generatingLink}
+                                    className="cursor-pointer"
+                                >
+                                    {generatingLink && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                                    Générer le lien
+                                </Button>
+                            )}
+                        </DialogFooter>
+                    </DialogContent>
+                </Dialog>
+
                 {/* Edit User Academic Path Dialog */}
                 <Dialog open={editingUser !== null} onOpenChange={(open) => !open && setEditingUser(null)}>
                     <DialogContent className="max-w-md">

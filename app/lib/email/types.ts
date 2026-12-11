@@ -79,6 +79,7 @@ export interface MagicLoginTokenDB {
     email: string;
     redirectTo: string;
     campaignId?: ObjectId;
+    createdBy?: ObjectId;
     createdAt: Date;
     expiresAt: Date;
     useCount: number;

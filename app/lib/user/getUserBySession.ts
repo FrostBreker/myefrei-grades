@@ -4,7 +4,9 @@ import {NextRequest} from "next/server";
 import clientPromise from "../mongodb";
 import {User, UserDB} from "@lib/user/types";
 
-export async function getUserBySession(session: Session | null, request: NextRequest): Promise<User | null> {
+// The request is no longer used (client IPs are not stored anymore); kept for call-site compatibility.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export async function getUserBySession(session: Session | null, request?: NextRequest): Promise<User | null> {
     if (!session || !session.user?.email) return null;
     // Get the mongoDB Client
     const client = await clientPromise;
@@ -12,7 +14,6 @@ export async function getUserBySession(session: Session | null, request: NextReq
 
     // Check if user exists in DB
     const userDocument: WithId<Document> | null = await db.collection('users').findOne({email: session.user.email});
-    const clientIP = request?.headers?.get('x-forwarded-for') || request?.headers?.get('x-real-ip') || '';
 
     let userDB: UserDB | null = userDocument as UserDB | null;
 
@@ -24,7 +25,6 @@ export async function getUserBySession(session: Session | null, request: NextReq
             emailVerified: false,
             emailEfrei: '',
             image: session.user.image || '',
-            clientIP,
             createdAt: new Date(),
             lastLogin: new Date(),
             nameInStats: false,
@@ -39,13 +39,13 @@ export async function getUserBySession(session: Session | null, request: NextReq
         const shouldRefreshLogin = now.getTime() - lastLoginMs > 15 * 60 * 1000;
         const nextImage = session.user.image || '';
         const imageChanged = nextImage !== (userDB.image || '');
-        const ipChanged = Boolean(clientIP) && clientIP !== (userDB.clientIP || '');
+        // IP addresses are no longer stored (RGPD): purge any legacy value
+        const hasLegacyIP = userDB.clientIP !== undefined;
         const missingCreatedAt = !userDB.createdAt;
 
-        if (shouldRefreshLogin || imageChanged || ipChanged || missingCreatedAt) {
+        if (shouldRefreshLogin || imageChanged || hasLegacyIP || missingCreatedAt) {
             const newData: Partial<UserDB> = {
                 image: nextImage,
-                clientIP: clientIP || userDB.clientIP || '',
                 lastLogin: now,
             };
 
@@ -55,7 +55,7 @@ export async function getUserBySession(session: Session | null, request: NextReq
 
             await db.collection('users').updateOne(
                 {email: session.user.email},
-                {$set: newData}
+                {$set: newData, $unset: {clientIP: ""}}
             );
             userDB = {
                 ...userDB,

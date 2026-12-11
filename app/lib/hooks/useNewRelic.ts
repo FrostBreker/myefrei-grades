@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { useSession } from 'next-auth/react'
-import { setUserId, setCustomAttribute, addPageAction } from '@lib/newrelic-browser'
+import { setCustomAttribute, addPageAction } from '@lib/newrelic-browser'
 
 /**
  * Hook to initialize New Relic browser monitoring with user context
@@ -13,15 +13,8 @@ export function useNewRelicUser() {
 
     useEffect(() => {
         if (status === 'authenticated' && session?.user) {
-            // Set user ID for session tracking
-            if (session.user.email) {
-                setUserId(session.user.email)
-                setCustomAttribute('userEmail', session.user.email)
-            }
-
-            if (session.user.name) {
-                setCustomAttribute('userName', session.user.name)
-            }
+            // No email / name is sent to New Relic (RGPD): only an authenticated flag.
+            setCustomAttribute('authenticated', true)
 
             // Track successful authentication
             addPageAction('UserAuthenticated', {

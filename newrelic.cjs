@@ -50,7 +50,18 @@ exports.config = {
         enabled: true,
         include: [
             'request.headers.userAgent',
+        ],
+        // Never send personal data / secrets to New Relic (RGPD)
+        exclude: [
+            'request.headers.cookie',
+            'request.headers.authorization',
+            'request.headers.x-forwarded-for',
+            'request.headers.x-real-ip',
             'request.headers.referer',
+            'request.parameters.*',
+            'response.headers.set-cookie*',
+            'userEmail',
+            'userName',
         ],
     },
 

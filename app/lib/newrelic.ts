@@ -97,15 +97,14 @@ export function endTransaction() {
 }
 
 /**
- * Add user information to the transaction for better debugging
+ * Add user information to the transaction for better debugging.
+ * Only the opaque user id is sent: emails and names never leave our servers (RGPD).
  */
-export function setUserAttributes(userId?: string, email?: string) {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function setUserAttributes(userId?: string, _email?: string) {
     const nr = getNewRelic();
-    if (shouldUseNewRelic && nr && (userId || email)) {
-        const attributes: Record<string, string> = {}
-        if (userId) attributes.userId = userId
-        if (email) attributes.userEmail = email
-        nr.addCustomAttributes(attributes)
+    if (shouldUseNewRelic && nr && userId) {
+        nr.addCustomAttributes({ userId })
     }
 }
 

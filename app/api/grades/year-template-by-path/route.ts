@@ -2,16 +2,23 @@ import { NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
 import { AcademicYearTemplateDB, Cursus } from "@lib/grades/types";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
+import { requireAuth } from "@lib/api/request_check";
 
 export async function GET(request: Request) {
     return instrumentApiRoute('grades/year-template-by-path/GET', async () => {
         try {
+            const { errorResponse } = await requireAuth();
+            if (errorResponse) return errorResponse;
+
             const { searchParams } = new URL(request.url);
             const cursus = searchParams.get("cursus");
             const filiere = searchParams.get("filiere");
             const groupe = searchParams.get("groupe");
             const academicYear = searchParams.get("academicYear");
-            if (!cursus || !filiere || !groupe || !academicYear) {
+            if (
+                !cursus || !filiere || !groupe || !academicYear ||
+                cursus.length > 16 || filiere.length > 64 || groupe.length > 64 || academicYear.length > 16
+            ) {
                 return NextResponse.json({ error: "Missing parameters" }, { status: 400 });
             }
             const client = await clientPromise;

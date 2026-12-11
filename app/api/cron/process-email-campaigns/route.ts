@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { processPendingCampaigns } from "@lib/email/campaignService";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
+import { createHash, timingSafeEqual } from "crypto";
+
+/** Constant-time string comparison (hash both sides so lengths always match). */
+function safeEqual(a: string, b: string): boolean {
+    const ha = createHash("sha256").update(a).digest();
+    const hb = createHash("sha256").update(b).digest();
+    return timingSafeEqual(ha, hb);
+}
 
 /**
  * Optional HTTP endpoint for external cron triggers (protected by CRON_SECRET).
@@ -17,7 +25,7 @@ export async function POST(request: NextRequest) {
             }
 
             const authHeader = request.headers.get("authorization") || "";
-            if (authHeader !== `Bearer ${cronSecret}`) {
+            if (!safeEqual(authHeader, `Bearer ${cronSecret}`)) {
                 return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
             }
 

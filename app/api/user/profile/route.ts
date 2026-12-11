@@ -2,6 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
 import {requireAuth} from "@lib/api/request_check";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
+import { parseJsonBody } from "@lib/api/validation";
+import { z } from "zod";
+
+const profileUpdateSchema = z.object({
+    firstName: z.string().max(100),
+    lastName: z.string().max(100),
+    studentNumber: z.string().max(20),
+    nameInStats: z.boolean().optional(),
+});
 
 // Regex pour les noms (lettres, accents, tirets, apostrophes, espaces)
 const nameRegex = /^[a-zA-ZÀ-ÿ\s'-]+$/;
@@ -109,8 +118,9 @@ export async function PUT(request: NextRequest) {
             const { session, errorResponse } = await requireAuth();
             if (errorResponse) return errorResponse;
 
-            const body = await request.json();
-            const { firstName, lastName, studentNumber, nameInStats } = body;
+            const parsed = await parseJsonBody(request, profileUpdateSchema);
+            if (parsed.errorResponse) return parsed.errorResponse;
+            const { firstName, lastName, studentNumber, nameInStats } = parsed.data;
 
             // Validation du prénom
             const firstNameValidation = validateName(firstName, "prénom");

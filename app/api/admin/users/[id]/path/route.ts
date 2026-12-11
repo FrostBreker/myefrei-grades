@@ -4,6 +4,7 @@ import {Db, ObjectId} from "mongodb";
 import {AcademicPath, Cursus, Filiere, Groupe, AcademicYearTemplateDB, UserSemesterDB, UE, Module, GradeEntry, Branch} from "@lib/grades/types";
 import {getCurrentAcademicYear} from "@lib/grades/utils";
 import {requireAdmin} from "@lib/api/request_check";
+import {academicPathInputSchema, parseJsonBody} from "@lib/api/validation";
 import { instrumentApiRoute, noticeError, recordCustomEvent } from "@lib/newrelic";
 
 const PROFILE_COLLECTION = "academicProfiles";
@@ -20,14 +21,12 @@ export async function PUT(request: NextRequest, {params}: { params: Promise<{ id
             if (errorResponse) return errorResponse;
 
             const {id: userId} = await params;
-            const {cursus, filiere, groupe, branch, academicYear} = await request.json();
-
-            if (!cursus || !filiere || !groupe) {
-                return NextResponse.json(
-                    {error: "Cursus, filière et groupe requis"},
-                    {status: 400}
-                );
+            if (!ObjectId.isValid(userId)) {
+                return NextResponse.json({error: "Identifiant invalide"}, {status: 400});
             }
+            const parsed = await parseJsonBody(request, academicPathInputSchema);
+            if (parsed.errorResponse) return parsed.errorResponse;
+            const {cursus, filiere, groupe, branch, academicYear} = parsed.data;
 
             const client = await clientPromise;
             const db = client.db();

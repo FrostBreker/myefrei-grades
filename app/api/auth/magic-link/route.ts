@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
         const [user, activeDelegateRole] = await Promise.all([
             db.collection("users").findOne(
                 { _id: tokenDoc.userId },
-                { projection: { _id: 1, email: 1, name: 1, image: 1, role: 1 } }
+                { projection: { _id: 1, email: 1, name: 1, image: 1, role: 1, sessionVersion: 1 } }
             ),
             db.collection("delegateRoles").findOne(
                 { userId: tokenDoc.userId, active: true },
@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
                 email: user.email,
                 name: user.name || user.email,
                 picture: user.image || undefined,
+                sv: typeof user.sessionVersion === "number" ? user.sessionVersion : 0,
             },
             secret,
             maxAge: MAGIC_SESSION_MAX_AGE,
