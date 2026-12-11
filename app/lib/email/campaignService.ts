@@ -381,7 +381,6 @@ export async function buildCampaignEmailForRecipient(params: {
             email: params.recipient.email,
             redirectTo,
             campaignId: params.campaignId,
-            ttlDays: 7,
         });
     };
 

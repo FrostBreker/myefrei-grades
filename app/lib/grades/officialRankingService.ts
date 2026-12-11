@@ -1,5 +1,6 @@
 import clientPromise from "../mongodb";
 import { ObjectId } from "mongodb";
+import { isStudentNumberShared } from "@lib/user/duplicateStudentNumbers";
 import {
     AcademicPath,
     Cursus,
@@ -306,6 +307,12 @@ export async function getStudentOfficialRankingsBundle(
 
     const cleanStudentNum = studentNumber?.trim() || "";
     if (!cleanStudentNum) {
+        return { rankingsByPath, unlinkedRankings: [] };
+    }
+
+    // A student number claimed by several accounts is unverified: never reveal the
+    // official jury result until an admin resolves the conflict.
+    if (await isStudentNumberShared(cleanStudentNum)) {
         return { rankingsByPath, unlinkedRankings: [] };
     }
 

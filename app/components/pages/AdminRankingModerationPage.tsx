@@ -75,6 +75,7 @@ interface ModerationItem {
     reasons: string[];
     reportCount: number;
     reportReasons: string[];
+    duplicateStudentNumber?: boolean;
     ues?: UE[];
 }
 
@@ -153,10 +154,11 @@ export default function AdminRankingModerationPage() {
                 const needsAttention =
                     item.reliabilityStatus === "flagged" ||
                     item.reportCount > 0 ||
+                    item.duplicateStudentNumber ||
                     item.rankingStatus === "excluded";
                 if (!needsAttention) return false;
             } else if (statusFilter === "flagged") {
-                if (item.reliabilityStatus !== "flagged" && item.reportCount === 0) return false;
+                if (item.reliabilityStatus !== "flagged" && item.reportCount === 0 && !item.duplicateStudentNumber) return false;
             } else if (statusFilter === "excluded") {
                 if (item.rankingStatus !== "excluded") return false;
             } else if (statusFilter === "verified") {

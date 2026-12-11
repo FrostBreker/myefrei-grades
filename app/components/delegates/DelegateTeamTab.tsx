@@ -126,7 +126,7 @@ export default function DelegateTeamTab({
     }, [loadRoles]);
 
     useEffect(() => {
-        if (!isPromoLeadAny || userQuery.trim().length < 2) {
+        if (!isPromoLeadAny || userQuery.trim().length < (isAdmin ? 2 : 3)) {
             return;
         }
         const timer = setTimeout(async () => {
@@ -144,7 +144,7 @@ export default function DelegateTeamTab({
             }
         }, 250);
         return () => clearTimeout(timer);
-    }, [userQuery, isPromoLeadAny]);
+    }, [userQuery, isPromoLeadAny, isAdmin]);
 
     const isMyPrimaryGroup = useCallback(
         (scope: GroupScope) => {
@@ -440,7 +440,7 @@ export default function DelegateTeamTab({
                                         setUserQuery(v);
                                         if (v.trim().length < 2) setSearchResults([]);
                                     }}
-                                    placeholder="Nom, email ou n° étudiant..."
+                                    placeholder={isAdmin ? "Nom, email ou n° étudiant..." : "Nom d'un étudiant de ta promo (3 lettres min.)"}
                                     className="pl-9"
                                 />
                             </div>
@@ -462,8 +462,9 @@ export default function DelegateTeamTab({
                                         <div>
                                             <p className="font-medium">{u.name}</p>
                                             <p className="text-xs text-muted-foreground">
-                                                {u.email}
-                                                {u.studentNumber ? ` · N° ${u.studentNumber}` : ""}
+                                                {[u.email, u.studentNumber ? `N° ${u.studentNumber}` : ""]
+                                                    .filter(Boolean)
+                                                    .join(" · ")}
                                             </p>
                                         </div>
                                         <Button
