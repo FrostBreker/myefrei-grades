@@ -95,6 +95,10 @@ export async function assignDelegateRole(params: {
         throw new Error("Permissions insuffisantes pour assigner un rôle sur cette promo");
     }
 
+    if (!ObjectId.isValid(targetUserId)) {
+        throw new Error("Utilisateur introuvable");
+    }
+
     const client = await clientPromise;
     const db = client.db();
 
@@ -108,6 +112,27 @@ export async function assignDelegateRole(params: {
     }
 
     const targetObjId = targetUser._id as ObjectId;
+
+    // Non-admins can only appoint students actually enrolled in that promo
+    if (!actor.isAdmin) {
+        const enrolled = await db.collection("academicProfiles").findOne(
+            {
+                userId: targetObjId,
+                paths: {
+                    $elemMatch: {
+                        academicYear: scope.academicYear,
+                        cursus: scope.cursus,
+                        filiere: scope.filiere,
+                    },
+                },
+            },
+            { projection: { _id: 1 } }
+        );
+        if (!enrolled) {
+            throw new Error("Cet étudiant n'est pas inscrit dans cette promo");
+        }
+    }
+
     const targetName =
         targetUser.firstName && targetUser.lastName
             ? `${targetUser.firstName} ${targetUser.lastName}`

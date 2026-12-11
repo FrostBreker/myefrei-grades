@@ -6,6 +6,7 @@ import { logGovernanceAction } from "@lib/governance/auditService";
 import { Cursus, UserSemesterDB } from "@lib/grades/types";
 import { UserRankingStatus } from "@lib/user/types";
 import { evaluateCohortReliability } from "@lib/stats/reliability";
+import { DUPLICATE_STUDENT_NUMBER_REASON, getSharedStudentNumbers } from "@lib/user/duplicateStudentNumbers";
 import {
     ConstructGlobalStatisticsDocument,
     UpdateLastGlobalStatistics,
@@ -109,6 +110,7 @@ export async function GET(request: NextRequest) {
                     : [];
 
             const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+            const sharedStudentNumbers = await getSharedStudentNumbers(users.map((u) => u.studentNumber));
             const moderationMap = new Map<string, UserRankingStatus>();
             for (const u of users) {
                 if (u.rankingStatus) {
@@ -149,6 +151,7 @@ export async function GET(request: NextRequest) {
                 flags: string[];
                 openReportsCount: number;
                 reportReasons: string[];
+                duplicateStudentNumber: boolean;
             }[] = [];
 
             for (const cohortSemesters of cohorts.values()) {
@@ -160,6 +163,9 @@ export async function GET(request: NextRequest) {
 
                     const reportKey = `${userIdStr}::${sem.academicYear}::${sem.semester}`;
                     const rep = reportsByKey.get(reportKey);
+                    const duplicateStudentNumber = Boolean(
+                        user?.studentNumber && sharedStudentNumbers.has(user.studentNumber)
+                    );
 
                     allEvaluatedItems.push({
                         semesterId: sem._id.toString(),
@@ -183,9 +189,12 @@ export async function GET(request: NextRequest) {
                         filledActiveGrades: ev.filledActiveGrades,
                         totalActiveGrades: ev.totalActiveGrades,
                         minRequiredGrades: ev.minRequiredGrades,
-                        flags: ev.reasons,
+                        flags: duplicateStudentNumber
+                            ? [DUPLICATE_STUDENT_NUMBER_REASON, ...ev.reasons]
+                            : ev.reasons,
                         openReportsCount: rep?.count ?? 0,
                         reportReasons: rep?.reasons ?? [],
+                        duplicateStudentNumber,
                     });
                 }
             }
@@ -198,6 +207,7 @@ export async function GET(request: NextRequest) {
                 incomplete: allEvaluatedItems.filter((i) => i.reliabilityStatus === "incomplete").length,
                 flagged: allEvaluatedItems.filter((i) => i.reliabilityStatus === "flagged").length,
                 reported: allEvaluatedItems.filter((i) => i.openReportsCount > 0).length,
+                duplicateStudentNumber: allEvaluatedItems.filter((i) => i.duplicateStudentNumber).length,
                 excluded: allEvaluatedItems.filter((i) => i.rankingStatus === "excluded").length,
                 verified: allEvaluatedItems.filter((i) => i.rankingStatus === "verified").length,
             };
@@ -210,6 +220,7 @@ export async function GET(request: NextRequest) {
                 : allEvaluatedItems.filter(
                       (item) =>
                           item.openReportsCount > 0 ||
+                          item.duplicateStudentNumber ||
                           item.reliabilityStatus === "flagged" ||
                           item.rankingStatus === "excluded" ||
                           item.rankingStatus === "verified"
@@ -218,11 +229,11 @@ export async function GET(request: NextRequest) {
             // Sort reported & flagged first
             visibleItems.sort((a, b) => {
                 const scoreA =
-                    (a.openReportsCount > 0 ? 100 : 0) +
+                    (a.openReportsCount > 0 || a.duplicateStudentNumber ? 100 : 0) +
                     (a.reliabilityStatus === "flagged" ? 60 : 0) +
                     (a.rankingStatus === "excluded" ? 20 : 0);
                 const scoreB =
-                    (b.openReportsCount > 0 ? 100 : 0) +
+                    (b.openReportsCount > 0 || b.duplicateStudentNumber ? 100 : 0) +
                     (b.reliabilityStatus === "flagged" ? 60 : 0) +
                     (b.rankingStatus === "excluded" ? 20 : 0);
                 if (scoreB !== scoreA) return scoreB - scoreA;

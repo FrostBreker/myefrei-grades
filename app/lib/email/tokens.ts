@@ -68,9 +68,14 @@ export function sanitizeInternalRedirect(path: string): string {
     return path;
 }
 
+/** Default lifetime of a magic login link. Kept short because the link grants a full session. */
+export const MAGIC_LINK_TTL_DAYS = 3;
+
 /**
- * Create a magic login link token stored hashed in MongoDB (expires in `ttlDays` days).
- * Admin accounts are never allowed to use magic login links.
+ * Create a single-use magic login link token stored hashed in MongoDB (expires in `ttlDays` days).
+ * Admin and delegate accounts are refused at consumption time.
+ * The link opens a confirmation page: the session is only issued by an explicit POST,
+ * so email scanners and link previews cannot consume it.
  */
 export async function createMagicLoginToken(params: {
     userId: ObjectId | string;
@@ -82,7 +87,7 @@ export async function createMagicLoginToken(params: {
     const rawToken = randomBytes(32).toString("hex");
     const tokenHash = hashToken(rawToken);
     const now = new Date();
-    const ttlDays = params.ttlDays ?? 7;
+    const ttlDays = Math.min(params.ttlDays ?? MAGIC_LINK_TTL_DAYS, MAGIC_LINK_TTL_DAYS);
     const expiresAt = new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000);
 
     const client = await clientPromise;
@@ -101,14 +106,19 @@ export async function createMagicLoginToken(params: {
 
     await db.collection<MagicLoginTokenDB>(MAGIC_TOKENS_COLLECTION).insertOne(doc as MagicLoginTokenDB);
 
-    return `${getAppBaseUrl()}/api/auth/magic-link?token=${encodeURIComponent(rawToken)}`;
+    return `${getAppBaseUrl()}/magic-link?token=${encodeURIComponent(rawToken)}`;
+}
+
+function isWellFormedRawToken(rawToken: unknown): rawToken is string {
+    return typeof rawToken === "string" && /^[a-f0-9]{64}$/i.test(rawToken);
 }
 
 /**
- * Verify a raw magic login token, ensuring it exists and is not expired.
+ * Atomically consume a raw magic login token: succeeds only once, and only before expiry.
+ * Returns the token document, or null if it is unknown, expired or already used.
  */
-export async function verifyMagicLoginToken(rawToken: string): Promise<MagicLoginTokenDB | null> {
-    if (!rawToken || typeof rawToken !== "string" || rawToken.length < 32 || rawToken.length > 128) {
+export async function consumeMagicLoginToken(rawToken: unknown): Promise<MagicLoginTokenDB | null> {
+    if (!isWellFormedRawToken(rawToken)) {
         return null;
     }
 
@@ -116,20 +126,18 @@ export async function verifyMagicLoginToken(rawToken: string): Promise<MagicLogi
     const client = await clientPromise;
     const db = client.db();
 
-    const tokenDoc = await db.collection<MagicLoginTokenDB>(MAGIC_TOKENS_COLLECTION).findOne({
-        tokenHash,
-        expiresAt: { $gt: new Date() },
-    });
-
-    if (!tokenDoc) return null;
-
-    await db.collection<MagicLoginTokenDB>(MAGIC_TOKENS_COLLECTION).updateOne(
-        { _id: tokenDoc._id },
+    const result = await db.collection<MagicLoginTokenDB>(MAGIC_TOKENS_COLLECTION).findOneAndUpdate(
+        {
+            tokenHash,
+            expiresAt: { $gt: new Date() },
+            useCount: 0,
+        },
         {
             $inc: { useCount: 1 },
             $set: { lastUsedAt: new Date() },
-        }
+        },
+        { returnDocument: "after" }
     );
 
-    return tokenDoc;
+    return result.value ?? null;
 }

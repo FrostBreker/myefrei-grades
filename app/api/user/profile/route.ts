@@ -133,15 +133,12 @@ export async function PUT(request: NextRequest) {
             const client = await clientPromise;
             const db = client.db();
 
-            // Vérifier si le numéro étudiant est déjà utilisé par un autre utilisateur
-            const existingWithNumber = await db.collection('users').findOne({
-                studentNumber: studentNumber.trim(),
-                email: { $ne: session.user.email }
-            });
-
-            if (existingWithNumber) {
-                return NextResponse.json({ error: "Ce numéro étudiant est déjà utilisé" }, { status: 400 });
-            }
+            // Le numéro étudiant n'est pas vérifié : un doublon est accepté (pour qu'un usurpateur
+            // ne puisse pas bloquer le vrai étudiant) puis signalé en modération.
+            const existingWithNumber = await db.collection('users').findOne(
+                { studentNumber: studentNumber.trim(), email: { $ne: session.user.email } },
+                { projection: { _id: 1 } }
+            );
 
             // Formater et sauvegarder les données
             const formattedFirstName = formatFirstName(firstName);
@@ -174,6 +171,12 @@ export async function PUT(request: NextRequest) {
                 lastName: formattedLastName,
                 studentNumber: trimmedStudentNumber,
                 nameInStats: Boolean(nameInStats),
+                ...(existingWithNumber
+                    ? {
+                          warning:
+                              "Ce numéro étudiant est déjà déclaré par un autre compte. Les deux comptes ont été signalés à la modération.",
+                      }
+                    : {}),
             });
         } catch (error) {
             console.error("Error updating profile:", error);

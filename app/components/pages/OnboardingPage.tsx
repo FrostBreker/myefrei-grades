@@ -234,6 +234,7 @@ export default function OnboardingPage() {
 
             const data = await response.json();
             if (response.ok && data.success) {
+                if (data.warning) toast.info(data.warning);
                 // Rediriger vers la page de setup du cursus
                 router.push("/setup");
             } else {

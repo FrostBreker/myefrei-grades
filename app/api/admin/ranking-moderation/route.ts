@@ -5,6 +5,7 @@ import { requestAdminCheck } from "@lib/api/request_check";
 import { UserSemesterDB } from "@lib/grades/types";
 import { UserRankingStatus } from "@lib/user/types";
 import { evaluateCohortReliability } from "@lib/stats/reliability";
+import { DUPLICATE_STUDENT_NUMBER_REASON, getSharedStudentNumbers } from "@lib/user/duplicateStudentNumbers";
 import {
     ConstructGlobalStatisticsDocument,
     UpdateLastGlobalStatistics
@@ -83,6 +84,7 @@ export async function GET(request: NextRequest) {
                 .toArray();
 
             const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+            const sharedStudentNumbers = await getSharedStudentNumbers(users.map((u) => u.studentNumber));
             const moderationMap = new Map<string, UserRankingStatus>();
             for (const u of users) {
                 if (u.rankingStatus) {
@@ -126,6 +128,7 @@ export async function GET(request: NextRequest) {
                 reasons: string[];
                 reportCount: number;
                 reportReasons: string[];
+                duplicateStudentNumber: boolean;
             }[] = [];
 
             const availableYears = new Set<string>();
@@ -141,6 +144,9 @@ export async function GET(request: NextRequest) {
                     const u = userMap.get(ev.userId);
                     const reportKey = `${ev.userId}::${sem.academicYear}::${sem.semester}`;
                     const reportInfo = reportsByKey.get(reportKey) ?? { count: 0, reasons: [] };
+                    const duplicateStudentNumber = Boolean(
+                        u?.studentNumber && sharedStudentNumbers.has(u.studentNumber)
+                    );
 
                     items.push({
                         semesterId: sem._id.toString(),
@@ -166,9 +172,12 @@ export async function GET(request: NextRequest) {
                         filledTotalGrades: ev.filledTotalGrades,
                         totalTemplateGrades: ev.totalTemplateGrades,
                         anomalyScore: ev.anomalyScore,
-                        reasons: ev.reasons,
+                        reasons: duplicateStudentNumber
+                            ? [DUPLICATE_STUDENT_NUMBER_REASON, ...ev.reasons]
+                            : ev.reasons,
                         reportCount: reportInfo.count,
                         reportReasons: reportInfo.reasons,
+                        duplicateStudentNumber,
                     });
                 }
             }
@@ -176,7 +185,7 @@ export async function GET(request: NextRequest) {
             // Sort: reported/flagged/excluded first, then highest anomaly score, then lowest completion
             items.sort((a, b) => {
                 const priority = (x: typeof a) => {
-                    if (x.reportCount > 0 || x.reliabilityStatus === "flagged") return 0;
+                    if (x.reportCount > 0 || x.duplicateStudentNumber || x.reliabilityStatus === "flagged") return 0;
                     if (x.reliabilityStatus === "excluded") return 1;
                     if (x.reliabilityStatus === "incomplete") return 2;
                     if (x.reliabilityStatus === "verified") return 3;

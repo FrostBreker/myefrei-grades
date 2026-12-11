@@ -189,6 +189,7 @@ export default function ProfilePage({ initialProfile, initialAcademicProfile }: 
                 }));
                 setIsEditing(false);
                 toast.success("Informations mises à jour avec succès !");
+                if (data.warning) toast.info(data.warning);
                 router.refresh();
             } else {
                 toast.error(data.error || "Erreur lors de la mise à jour du profil");
