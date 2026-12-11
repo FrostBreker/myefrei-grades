@@ -9,7 +9,7 @@ import {Module, UserSemester} from "@lib/grades/types";
 import {
     getDisplaySemesterLabel,
     getDisplaySemesterNumber,
-    resolveGradeEntryValue
+    isGradeEntryFilled
 } from "@lib/grades/utils";
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select";
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "@/components/ui/dialog";
@@ -193,7 +193,7 @@ function GradeSemesterTab({semester, semNumber, filiere, setEditingSemester, bra
                                                 <div className="pl-2 md:pl-4 space-y-1">
                                                     {ue.modules.map((mod: Module) => {
                                                         const modAvg = mod.average ?? null;
-                                                        const gradesCount = mod.grades.filter(g => resolveGradeEntryValue(g) !== null).length;
+                                                        const gradesCount = mod.grades.filter(g => isGradeEntryFilled(g)).length;
                                                         const totalGrades = mod.grades.length;
                                                         return (
                                                             <div key={mod.id} className="flex flex-col sm:flex-row sm:items-center justify-between text-xs md:text-sm py-1 border-b border-dashed last:border-0 gap-1">

@@ -8,6 +8,7 @@ import Navbar from "@components/main_components/Navbar";
 import {NewRelicUserTracker} from "@components/NewRelicUserTracker";
 import {NuqsAdapter} from "nuqs/adapters/next/app";
 import {Toaster} from "@components/ui/ToastProvider";
+import WhatsNewDialog from "@components/dialogs/WhatsNewDialog";
 
 export default function Provider({children}: Readonly<{ children: ReactNode }>) {
     return (
@@ -23,6 +24,7 @@ export default function Provider({children}: Readonly<{ children: ReactNode }>) 
                     <Navbar/>
                     {children}
                     <Footer/>
+                    <WhatsNewDialog/>
                     <Toaster/>
                 </ThemeProvider>
             </SessionProvider>

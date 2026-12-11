@@ -1,4 +1,36 @@
-import { GradeEntry, SubGradeEntry, Module, UE, CalculMoyenne } from "./types";
+import { GradeEntry, GradeStatus, SubGradeEntry, Module, UE, CalculMoyenne } from "./types";
+
+/**
+ * Parse a special grade status token ("ABS" or "ABSEXC"), case-insensitive.
+ */
+export function parseGradeStatus(value: unknown): GradeStatus | undefined {
+    if (typeof value !== "string") return undefined;
+    const upper = value.trim().toUpperCase();
+    if (upper === "ABS" || upper === "ABSEXC") {
+        return upper;
+    }
+    return undefined;
+}
+
+/**
+ * Check if a sub-grade has been filled by the student (numeric grade, ABS, or ABSEXC).
+ */
+export function isSubGradeFilled(sg: SubGradeEntry): boolean {
+    if (sg.status === "ABS" || sg.status === "ABSEXC") return true;
+    return sg.grade !== null && !Number.isNaN(sg.grade);
+}
+
+/**
+ * Resolve effective numeric value of a sub-grade for average calculations:
+ * - ABSEXC -> null (excluded, coefficient removed)
+ * - ABS -> 0 (counted as 0 with its coefficient)
+ * - numeric -> sg.grade
+ */
+export function resolveSubGradeValue(sg: SubGradeEntry): number | null {
+    if (sg.status === "ABSEXC") return null;
+    if (sg.status === "ABS") return 0;
+    return sg.grade !== null && !Number.isNaN(sg.grade) ? sg.grade : null;
+}
 
 /**
  * Calculate average for sub-grades normalized to targetMaxGrade (e.g. 20)
@@ -13,8 +45,9 @@ export function calculateSubGradesAverage(
     let totalCoefficients = 0;
 
     for (const sg of subGrades) {
-        if (sg.grade !== null && !Number.isNaN(sg.grade) && sg.maxGrade > 0 && sg.coefficient > 0) {
-            const normalized = (sg.grade / sg.maxGrade) * targetMaxGrade;
+        const effectiveValue = resolveSubGradeValue(sg);
+        if (effectiveValue !== null && !Number.isNaN(effectiveValue) && sg.maxGrade > 0 && sg.coefficient > 0) {
+            const normalized = (effectiveValue / sg.maxGrade) * targetMaxGrade;
             totalPoints += normalized * sg.coefficient;
             totalCoefficients += sg.coefficient;
         }
@@ -26,12 +59,56 @@ export function calculateSubGradesAverage(
 }
 
 /**
- * Resolve effective grade of a GradeEntry (from subGrades if present, otherwise grade)
+ * Check if a GradeEntry has been filled by the student (numeric grade, ABS, or ABSEXC).
+ * Used for completion counts, What-If missing detection, and ranking eligibility.
+ */
+export function isGradeEntryFilled(gradeEntry: GradeEntry): boolean {
+    if (gradeEntry.subGrades && gradeEntry.subGrades.length > 0) {
+        return gradeEntry.subGrades.some(isSubGradeFilled);
+    }
+    if (gradeEntry.status === "ABS" || gradeEntry.status === "ABSEXC") {
+        return true;
+    }
+    return gradeEntry.grade !== null && !Number.isNaN(gradeEntry.grade);
+}
+
+/**
+ * Check if a GradeEntry is effectively excused (ABSEXC), meaning it is filled
+ * but excluded from average calculations (coefficient removed).
+ */
+export function isGradeEntryExcused(gradeEntry: GradeEntry): boolean {
+    if (gradeEntry.subGrades && gradeEntry.subGrades.length > 0) {
+        return (
+            gradeEntry.subGrades.some(isSubGradeFilled) &&
+            calculateSubGradesAverage(gradeEntry.subGrades, gradeEntry.maxGrade) === null
+        );
+    }
+    return gradeEntry.status === "ABSEXC";
+}
+
+/**
+ * Format a GradeEntry's display value ("ABS", "ABSEXC", numeric string, or "").
+ */
+export function formatGradeEntryInput(gradeEntry: { grade: number | null; status?: GradeStatus }): string {
+    if (gradeEntry.status === "ABS" || gradeEntry.status === "ABSEXC") {
+        return gradeEntry.status;
+    }
+    return gradeEntry.grade !== null ? String(gradeEntry.grade) : "";
+}
+
+/**
+ * Resolve effective numeric grade of a GradeEntry for average calculations:
+ * - subGrades -> weighted average of sub-grades
+ * - ABSEXC -> null (excluded, coefficient removed)
+ * - ABS -> 0 (counted as 0 with its coefficient)
+ * - otherwise -> gradeEntry.grade
  */
 export function resolveGradeEntryValue(gradeEntry: GradeEntry): number | null {
     if (gradeEntry.subGrades && gradeEntry.subGrades.length > 0) {
         return calculateSubGradesAverage(gradeEntry.subGrades, gradeEntry.maxGrade);
     }
+    if (gradeEntry.status === "ABSEXC") return null;
+    if (gradeEntry.status === "ABS") return 0;
     return gradeEntry.grade;
 }
 
@@ -92,9 +169,18 @@ export function normalizeUEsWithSubGrades(ues: UE[]): UE[] {
         const normalizedModules = ue.modules.map(mod => {
             const normalizedGrades = mod.grades.map(g => {
                 if (g.subGrades && g.subGrades.length > 0) {
+                    const computed = calculateSubGradesAverage(g.subGrades, g.maxGrade);
+                    const { status: _ignoredStatus, ...rest } = g;
+                    void _ignoredStatus;
+                    return {
+                        ...rest,
+                        grade: computed
+                    };
+                }
+                if (g.status === "ABS" || g.status === "ABSEXC") {
                     return {
                         ...g,
-                        grade: calculateSubGradesAverage(g.subGrades, g.maxGrade)
+                        grade: null
                     };
                 }
                 return g;
@@ -133,9 +219,9 @@ export function calculateSemesterAverage(ues: UE[]): CalculMoyenne {
             totalCoefficients += ue.coefficient;
             totalECTS += ue.ects;
         } else {
-            // Count missing grades
+            // Count missing grades (ABS and ABSEXC count as filled)
             for (const mod of ue.modules) {
-                missingGrades += mod.grades.filter(g => resolveGradeEntryValue(g) === null).length;
+                missingGrades += mod.grades.filter(g => !isGradeEntryFilled(g)).length;
             }
         }
     }
@@ -184,7 +270,7 @@ export function calculateECTSObtained(ues: UE[]): number {
 export function isSemesterComplete(ues: UE[]): boolean {
     for (const ue of ues) {
         for (const moduleItem of ue.modules) {
-            if (moduleItem.grades.some(g => resolveGradeEntryValue(g) === null)) {
+            if (moduleItem.grades.some(g => !isGradeEntryFilled(g))) {
                 return false;
             }
         }

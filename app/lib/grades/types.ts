@@ -15,11 +15,17 @@ export type Branch = string;
 // Grade types for different evaluations
 export type GradeType = "TP" | "TD" | "PRJ" | "DE" | "CC" | "CO" | "CE" | "TOEIC" | "AUTRE";
 
+// Special non-numeric grade statuses
+// - "ABS": Absent (counted as 0 with its coefficient)
+// - "ABSEXC": Absent excused (not counted, coefficient removed)
+export type GradeStatus = "ABS" | "ABSEXC";
+
 // Sub-grade entry for composed evaluations (e.g., TD composed of TD1, TD2, TD3...)
 export interface SubGradeEntry {
     id: string;
     name: string;
     grade: number | null;
+    status?: GradeStatus;
     maxGrade: number;
     coefficient: number;
 }
@@ -31,6 +37,7 @@ export interface GradeEntry {
     name: string;
     coefficient: number;
     grade: number | null;
+    status?: GradeStatus;
     maxGrade: number;
     date?: Date;
     subGrades?: SubGradeEntry[];

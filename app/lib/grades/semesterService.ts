@@ -11,7 +11,8 @@ import {
     calculateSemesterAverage,
     calculateECTSObtained,
     isSemesterLocked,
-    normalizeUEsWithSubGrades
+    normalizeUEsWithSubGrades,
+    parseGradeStatus
 } from "./utils";
 
 const SEMESTER_COLLECTION = "userSemesters";
@@ -95,10 +96,13 @@ function sanitizeSubGrades(
                 ? sg.name.trim().slice(0, 100)
                 : `Note ${idx + 1}`;
 
+            const status = parseGradeStatus(sg.status);
+
             return {
                 id,
                 name,
-                grade: clampGradeValue(sg.grade, rawMax),
+                grade: status ? null : clampGradeValue(sg.grade, rawMax),
+                ...(status ? { status } : {}),
                 maxGrade: rawMax,
                 coefficient: rawCoef,
             };
@@ -188,6 +192,8 @@ export async function updateSemesterGrades(
                             };
                         }
 
+                        const sanitizedStatus = parseGradeStatus(incomingGrade?.status);
+
                         return {
                             id: baseGrade.id,
                             type: baseGrade.type,
@@ -195,7 +201,8 @@ export async function updateSemesterGrades(
                             coefficient: baseGrade.coefficient,
                             maxGrade: baseGrade.maxGrade,
                             ...(baseGrade.date ? { date: baseGrade.date } : {}),
-                            grade: clampGradeValue(incomingGrade?.grade, baseGrade.maxGrade),
+                            grade: sanitizedStatus ? null : clampGradeValue(incomingGrade?.grade, baseGrade.maxGrade),
+                            ...(sanitizedStatus ? { status: sanitizedStatus } : {}),
                         };
                     }),
                     average: null,
@@ -438,10 +445,11 @@ export async function syncUserSemestersWithYearTemplate(templateId: string): Pro
                                 );
 
                                 if (existingGrade) {
-                                    // Keep user's grade and sub-grades while updating structure from template
+                                    // Keep user's grade, status, and sub-grades while updating structure from template
                                     return {
                                         ...templateGrade,
                                         grade: existingGrade.grade,
+                                        ...(existingGrade.status ? { status: existingGrade.status } : {}),
                                         ...(existingGrade.subGrades && existingGrade.subGrades.length > 0
                                             ? { subGrades: existingGrade.subGrades }
                                             : {})

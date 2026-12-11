@@ -15,7 +15,7 @@ import {
     getDisplaySemesterLabel,
     getDisplaySemesterShortLabel,
     getLatestActiveSemester,
-    resolveGradeEntryValue,
+    isGradeEntryFilled,
     sortSemestersMostRecentFirst,
 } from "@lib/grades/utils";
 import { PastYearHintCard } from "@components/grades/PastYearHintCard";
@@ -81,7 +81,7 @@ function getSemesterGradeCounts(semester: UserSemester): { filled: number; total
         for (const mod of ue.modules) {
             for (const g of mod.grades) {
                 total++;
-                if (resolveGradeEntryValue(g) !== null) {
+                if (isGradeEntryFilled(g)) {
                     filled++;
                 }
             }
@@ -528,7 +528,7 @@ async function StudentDashboardContent({ user }: StudentDashboardProps) {
                                     const ueTotalGrades = ue.modules.reduce((acc, m) => acc + m.grades.length, 0);
                                     const ueFilledGrades = ue.modules.reduce(
                                         (acc, m) =>
-                                            acc + m.grades.filter((g) => resolveGradeEntryValue(g) !== null).length,
+                                            acc + m.grades.filter((g) => isGradeEntryFilled(g)).length,
                                         0
                                     );
                                     const barWidth = ueAvg !== null ? Math.min(100, Math.max(0, (ueAvg / 20) * 100)) : 0;

@@ -22,6 +22,8 @@ import {
     calculateUEAverage,
     getDisplaySemesterLabel,
     getDisplaySemesterShortLabel,
+    isGradeEntryExcused,
+    isGradeEntryFilled,
     resolveGradeEntryValue,
 } from "@lib/grades/utils";
 import { toast } from "@components/ui/ToastProvider";
@@ -94,7 +96,7 @@ export default function SemesterExportDialog({
         const ueRows = countedUes.map((u) => {
             const totalGrades = u.modules.reduce((acc, m) => acc + m.grades.length, 0);
             const filledGrades = u.modules.reduce(
-                (acc, m) => acc + m.grades.filter((g) => resolveGradeEntryValue(g) !== null).length,
+                (acc, m) => acc + m.grades.filter((g) => isGradeEntryFilled(g)).length,
                 0
             );
             return {
@@ -140,6 +142,12 @@ export default function SemesterExportDialog({
                         const modAvg = calculateModuleAverage(mod);
                         const gradesText = mod.grades
                             .map((g) => {
+                                if (isGradeEntryExcused(g)) {
+                                    return `${escapeHtml(g.type)}: ABSEXC (non compté)`;
+                                }
+                                if (g.status === "ABS") {
+                                    return `${escapeHtml(g.type)}: ABS (0/${g.maxGrade}, coef ${g.coefficient})`;
+                                }
                                 const val = resolveGradeEntryValue(g);
                                 return `${escapeHtml(g.type)}: ${val !== null ? `${val.toFixed(2)}/${g.maxGrade}` : "–"} (coef ${g.coefficient})`;
                             })

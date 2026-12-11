@@ -44,7 +44,8 @@ import {
     Lock,
     FlaskConical,
     ClipboardPaste,
-    Share2
+    Share2,
+    Info
 } from "lucide-react";
 import { UserSemester, UE, SubGradeEntry } from "@lib/grades/types";
 import {
@@ -53,9 +54,14 @@ import {
     calculateUEAverage,
     calculateSemesterAverage,
     calculateSubGradesAverage,
+    formatGradeEntryInput,
     getDisplaySemesterLabel,
     getGradeTypeLabel,
+    isGradeEntryExcused,
+    isGradeEntryFilled,
+    isSubGradeFilled,
     normalizeUEsWithSubGrades,
+    parseGradeStatus,
     resolveGradeEntryValue
 } from "@lib/grades/utils";
 import {
@@ -75,6 +81,15 @@ interface SemesterGradesEditorProps {
     onUpdate: (semester: UserSemester) => void;
     initialSimulationMode?: boolean;
     initialOpenImport?: boolean;
+}
+
+function isValidGradeInputDraft(value: string): boolean {
+    if (value === "") return true;
+    // Accept digits with optional decimal separator (. or ,)
+    if (/^\d*([.,]\d*)?$/.test(value)) return true;
+    // Accept prefixes of ABS / ABSEXC (case-insensitive)
+    const upper = value.trim().toUpperCase();
+    return upper.length > 0 && "ABSEXC".startsWith(upper);
 }
 
 export default function SemesterGradesEditor({
@@ -161,10 +176,12 @@ export default function SemesterGradesEditor({
                         for (const sg of g.subGrades) {
                             if (autoFilledGradeIds.has(`${g.id}::${sg.id}`)) {
                                 sg.grade = null;
+                                delete sg.status;
                             }
                         }
                     } else {
                         g.grade = null;
+                        delete g.status;
                     }
                 }
             }
@@ -208,11 +225,11 @@ export default function SemesterGradesEditor({
                 if (mod.coefficient <= 0) continue;
                 for (const g of mod.grades) {
                     if (g.maxGrade <= 0 || g.coefficient <= 0) continue;
-                    if (resolveGradeEntryValue(g) === null) {
+                    if (!isGradeEntryFilled(g)) {
                         nextAutoFilled.add(g.id);
                         if (g.subGrades && g.subGrades.length > 0) {
                             for (const sg of g.subGrades) {
-                                if (sg.grade === null && sg.maxGrade > 0 && sg.coefficient > 0) {
+                                if (!isSubGradeFilled(sg) && sg.maxGrade > 0 && sg.coefficient > 0) {
                                     nextAutoFilled.add(`${g.id}::${sg.id}`);
                                 }
                             }
@@ -248,11 +265,34 @@ export default function SemesterGradesEditor({
 
     const handleGradeChange = (ueIndex: number, moduleIndex: number, gradeIndex: number, value: string) => {
         if (isReadOnly) return;
-        // Accept digits with optional decimal separator (. or ,) so typing "14.05" or "14,05" never drops ".0"
-        if (value !== "" && !/^\d*([.,]\d*)?$/.test(value)) {
+        if (!isValidGradeInputDraft(value)) {
             return;
         }
         const currentGrade = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
+        const statusValue = parseGradeStatus(value);
+        const trimmedUpper = value.trim().toUpperCase();
+        const isTextDraft = trimmedUpper.length > 0 && /^[A-Z]+$/.test(trimmedUpper);
+
+        if (isTextDraft) {
+            setRawGradeInputs((prev) => ({ ...prev, [currentGrade.id]: value }));
+
+            if (statusValue) {
+                if (isSimulating && autoFilledGradeIds.has(currentGrade.id)) {
+                    setAutoFilledGradeIds((prev) => {
+                        const next = new Set(prev);
+                        next.delete(currentGrade.id);
+                        return next;
+                    });
+                }
+                updateUesState((draft) => {
+                    const target = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+                    target.grade = null;
+                    target.status = statusValue;
+                });
+            }
+            return;
+        }
+
         const normalizedStr = value.replace(",", ".");
         const isTrailingSep = normalizedStr === "." || normalizedStr.endsWith(".");
         const numValue =
@@ -276,7 +316,9 @@ export default function SemesterGradesEditor({
 
         if (!isTrailingSep || normalizedStr === "") {
             updateUesState((draft) => {
-                draft[ueIndex].modules[moduleIndex].grades[gradeIndex].grade = numValue;
+                const target = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+                target.grade = numValue;
+                delete target.status;
             });
         }
     };
@@ -298,11 +340,14 @@ export default function SemesterGradesEditor({
 
         updateUesState((draft) => {
             const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+            const prevStatus = g.status;
+            delete g.status;
             g.subGrades = [
                 {
                     id: `SUB_${now}_1`,
                     name: `${g.name} 1`,
-                    grade: g.grade,
+                    grade: prevStatus ? null : g.grade,
+                    ...(prevStatus ? { status: prevStatus } : {}),
                     maxGrade: defaultMax,
                     coefficient: 1
                 },
@@ -324,8 +369,15 @@ export default function SemesterGradesEditor({
 
         updateUesState((draft) => {
             const g = draft[ueIndex].modules[moduleIndex].grades[gradeIndex];
+            const allExcused = isGradeEntryExcused(g);
             const computed = calculateSubGradesAverage(g.subGrades, g.maxGrade);
-            g.grade = computed;
+            if (allExcused) {
+                g.grade = null;
+                g.status = "ABSEXC";
+            } else {
+                g.grade = computed;
+                delete g.status;
+            }
             delete g.subGrades;
         });
         setExpandedGrades((prev) => ({ ...prev, [target.id]: false }));
@@ -387,11 +439,37 @@ export default function SemesterGradesEditor({
         }
 
         if (field === "grade") {
-            if (rawValue !== "" && !/^\d*([.,]\d*)?$/.test(rawValue)) {
+            if (!isValidGradeInputDraft(rawValue)) {
                 return;
             }
             const parentGrade = displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex];
             const subInputKey = `sub:${parentGrade.id}:${targetSub.id}`;
+            const statusValue = parseGradeStatus(rawValue);
+            const trimmedUpper = rawValue.trim().toUpperCase();
+            const isTextDraft = trimmedUpper.length > 0 && /^[A-Z]+$/.test(trimmedUpper);
+
+            if (isTextDraft) {
+                setRawGradeInputs((prev) => ({ ...prev, [subInputKey]: rawValue }));
+                if (statusValue) {
+                    if (isSimulating && autoFilledGradeIds.has(`${parentGrade.id}::${targetSub.id}`)) {
+                        setAutoFilledGradeIds((prev) => {
+                            const next = new Set(prev);
+                            next.delete(`${parentGrade.id}::${targetSub.id}`);
+                            next.delete(parentGrade.id);
+                            return next;
+                        });
+                    }
+                    updateUesState((draft) => {
+                        const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
+                        if (sg) {
+                            sg.grade = null;
+                            sg.status = statusValue;
+                        }
+                    });
+                }
+                return;
+            }
+
             const normalizedStr = rawValue.replace(",", ".");
             const isTrailingSep = normalizedStr === "." || normalizedStr.endsWith(".");
             const num =
@@ -413,7 +491,10 @@ export default function SemesterGradesEditor({
             if (!isTrailingSep || normalizedStr === "") {
                 updateUesState((draft) => {
                     const sg = draft[ueIndex].modules[moduleIndex].grades[gradeIndex].subGrades?.[subIndex];
-                    if (sg) sg.grade = num;
+                    if (sg) {
+                        sg.grade = num;
+                        delete sg.status;
+                    }
                 });
             }
             return;
@@ -579,7 +660,7 @@ export default function SemesterGradesEditor({
         parentName: string,
         parentMaxGrade: number
     ) => {
-        const enteredCount = subGrades.filter((s) => s.grade !== null).length;
+        const enteredCount = subGrades.filter(isSubGradeFilled).length;
         const computedAvg = calculateSubGradesAverage(subGrades, parentMaxGrade);
 
         return (
@@ -629,10 +710,9 @@ export default function SemesterGradesEditor({
                             <div className="flex items-center gap-1">
                                 <Input
                                     type="text"
-                                    inputMode="decimal"
                                     value={
                                         rawGradeInputs[`sub:${displayedUes[ueIndex].modules[moduleIndex].grades[gradeIndex].id}:${sg.id}`] ??
-                                        (sg.grade !== null ? String(sg.grade) : "")
+                                        formatGradeEntryInput(sg)
                                     }
                                     onChange={(e) =>
                                         handleSubGradeFieldChange(ueIndex, moduleIndex, gradeIndex, subIndex, "grade", e.target.value)
@@ -642,7 +722,13 @@ export default function SemesterGradesEditor({
                                     }
                                     disabled={isReadOnly}
                                     placeholder="-"
-                                    className="w-16 sm:w-20 h-8 text-center text-xs"
+                                    className={`w-20 h-8 text-center text-xs ${
+                                        sg.status === "ABS"
+                                            ? "border-red-500/50 text-red-600 dark:text-red-400 font-semibold"
+                                            : sg.status === "ABSEXC"
+                                            ? "border-amber-500/50 text-amber-700 dark:text-amber-300 font-semibold"
+                                            : ""
+                                    }`}
                                 />
                                 <span className="text-xs text-muted-foreground">/</span>
                                 <Input
@@ -658,8 +744,8 @@ export default function SemesterGradesEditor({
                                     className="w-14 h-8 text-center text-xs"
                                 />
                             </div>
-                            <div className="flex items-center gap-1">
-                                <span className="text-xs text-muted-foreground">Coef</span>
+                            <div className={`flex items-center gap-1 ${sg.status === "ABSEXC" ? "opacity-50" : ""}`}>
+                                <span className={`text-xs text-muted-foreground ${sg.status === "ABSEXC" ? "line-through" : ""}`}>Coef</span>
                                 <Input
                                     type="number"
                                     min="0.1"
@@ -936,6 +1022,19 @@ export default function SemesterGradesEditor({
                 </Card>
             )}
 
+            {!isReadOnly && (
+                <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+                    <Info className="h-4 w-4 shrink-0 mt-0.5 text-primary" />
+                    <p>
+                        Tu peux saisir une note numérique,{" "}
+                        <code className="px-1 py-0.5 rounded bg-background border font-semibold text-red-600 dark:text-red-400">ABS</code>{" "}
+                        (compté comme 0) ou{" "}
+                        <code className="px-1 py-0.5 rounded bg-background border font-semibold text-amber-700 dark:text-amber-300">ABSEXC</code>{" "}
+                        (non compté, coefficient retiré). Les deux comptent comme une note saisie pour accéder aux classements.
+                    </p>
+                </div>
+            )}
+
             {/* UEs Accordion */}
             {displayedUes.length === 0 ? (
                 <Card className="border-2 border-dashed">
@@ -1064,12 +1163,15 @@ export default function SemesterGradesEditor({
                                                                     {module.grades.map((grade, gradeIndex) => {
                                                                         const hasSubGrades = Boolean(grade.subGrades && grade.subGrades.length > 0);
                                                                         const effectiveValue = resolveGradeEntryValue(grade);
+                                                                        const isExcused = isGradeEntryExcused(grade);
                                                                         const realGradeEntry = realModule?.grades[gradeIndex];
                                                                         const realEffectiveValue = realGradeEntry
                                                                             ? resolveGradeEntryValue(realGradeEntry)
                                                                             : null;
                                                                         const isSimulatedDiff =
-                                                                            isSimulating && effectiveValue !== realEffectiveValue;
+                                                                            isSimulating &&
+                                                                            (effectiveValue !== realEffectiveValue ||
+                                                                                (grade.status ?? null) !== (realGradeEntry?.status ?? null));
                                                                         const normalized = effectiveValue !== null
                                                                             ? (effectiveValue / grade.maxGrade) * 20
                                                                             : null;
@@ -1092,7 +1194,7 @@ export default function SemesterGradesEditor({
                                                                                                 variant="outline"
                                                                                                 className="text-[10px] px-1.5 py-0 border-violet-500/40 text-violet-700 dark:text-violet-300"
                                                                                             >
-                                                                                                réel: {realEffectiveValue !== null ? realEffectiveValue : "-"}
+                                                                                                réel: {realGradeEntry?.status ?? (realEffectiveValue !== null ? realEffectiveValue : "-")}
                                                                                             </Badge>
                                                                                         )}
                                                                                     </div>
@@ -1101,7 +1203,9 @@ export default function SemesterGradesEditor({
                                                                                     </Badge>
                                                                                 </div>
                                                                                 <div className="flex items-center justify-between gap-2">
-                                                                                    <span className="text-xs text-muted-foreground">Coef {grade.coefficient}</span>
+                                                                                    <span className={`text-xs text-muted-foreground ${isExcused ? "line-through opacity-60" : ""}`}>
+                                                                                        Coef {grade.coefficient}
+                                                                                    </span>
                                                                                     <div className="flex items-center gap-1.5">
                                                                                         {hasSubGrades ? (
                                                                                             <Button
@@ -1112,10 +1216,14 @@ export default function SemesterGradesEditor({
                                                                                                 className="h-8 text-xs cursor-pointer gap-1"
                                                                                             >
                                                                                                 <span className="font-semibold">
-                                                                                                    {effectiveValue !== null ? effectiveValue.toFixed(2) : "-"}
+                                                                                                    {isExcused
+                                                                                                        ? "ABSEXC"
+                                                                                                        : effectiveValue !== null
+                                                                                                        ? effectiveValue.toFixed(2)
+                                                                                                        : "-"}
                                                                                                 </span>
                                                                                                 <span className="text-muted-foreground">
-                                                                                                    ({grade.subGrades!.filter((s) => s.grade !== null).length}/{grade.subGrades!.length})
+                                                                                                    ({grade.subGrades!.filter(isSubGradeFilled).length}/{grade.subGrades!.length})
                                                                                                 </span>
                                                                                                 {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                                                                                             </Button>
@@ -1123,11 +1231,10 @@ export default function SemesterGradesEditor({
                                                                                             <>
                                                                                                 <Input
                                                                                                     type="text"
-                                                                                                    inputMode="decimal"
                                                                                                     data-grade-input="true"
                                                                                                     value={
                                                                                                         rawGradeInputs[grade.id] ??
-                                                                                                        (grade.grade !== null ? String(grade.grade) : "")
+                                                                                                        formatGradeEntryInput(grade)
                                                                                                     }
                                                                                                     onChange={(e) =>
                                                                                                         handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
@@ -1135,8 +1242,14 @@ export default function SemesterGradesEditor({
                                                                                                     onBlur={() => handleGradeBlur(grade.id)}
                                                                                                     onKeyDown={handleGradeInputKeyDown}
                                                                                                     disabled={isReadOnly}
-                                                                                                    className={`w-16 text-center h-8 ${
-                                                                                                        isSimulatedDiff ? "border-violet-500/60" : ""
+                                                                                                    className={`w-20 text-center h-8 ${
+                                                                                                        isSimulatedDiff
+                                                                                                            ? "border-violet-500/60"
+                                                                                                            : grade.status === "ABS"
+                                                                                                            ? "border-red-500/50 text-red-600 dark:text-red-400 font-semibold"
+                                                                                                            : grade.status === "ABSEXC"
+                                                                                                            ? "border-amber-500/50 text-amber-700 dark:text-amber-300 font-semibold"
+                                                                                                            : ""
                                                                                                     }`}
                                                                                                     placeholder="-"
                                                                                                 />
@@ -1156,7 +1269,11 @@ export default function SemesterGradesEditor({
                                                                                         )}
                                                                                         <span className="text-xs text-muted-foreground">/{grade.maxGrade}</span>
                                                                                         <span className="text-xs">→</span>
-                                                                                        {normalized !== null ? (
+                                                                                        {isExcused ? (
+                                                                                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-500/40 text-amber-700 dark:text-amber-300">
+                                                                                                Excusé
+                                                                                            </Badge>
+                                                                                        ) : normalized !== null ? (
                                                                                             <span className={`font-medium text-sm ${normalized >= 10 ? "text-green-600" : "text-red-600"}`}>
                                                                                                 {normalized.toFixed(1)}
                                                                                             </span>
@@ -1199,12 +1316,15 @@ export default function SemesterGradesEditor({
                                                                             {module.grades.map((grade, gradeIndex) => {
                                                                                 const hasSubGrades = Boolean(grade.subGrades && grade.subGrades.length > 0);
                                                                                 const effectiveValue = resolveGradeEntryValue(grade);
+                                                                                const isExcused = isGradeEntryExcused(grade);
                                                                                 const realGradeEntry = realModule?.grades[gradeIndex];
                                                                                 const realEffectiveValue = realGradeEntry
                                                                                     ? resolveGradeEntryValue(realGradeEntry)
                                                                                     : null;
                                                                                 const isSimulatedDiff =
-                                                                                    isSimulating && effectiveValue !== realEffectiveValue;
+                                                                                    isSimulating &&
+                                                                                    (effectiveValue !== realEffectiveValue ||
+                                                                                        (grade.status ?? null) !== (realGradeEntry?.status ?? null));
                                                                                 const normalized = effectiveValue !== null
                                                                                     ? (effectiveValue / grade.maxGrade) * 20
                                                                                     : null;
@@ -1227,7 +1347,7 @@ export default function SemesterGradesEditor({
                                                                                                             variant="outline"
                                                                                                             className="text-[10px] px-1.5 py-0 border-violet-500/40 text-violet-700 dark:text-violet-300"
                                                                                                         >
-                                                                                                            réel: {realEffectiveValue !== null ? realEffectiveValue : "-"}
+                                                                                                            réel: {realGradeEntry?.status ?? (realEffectiveValue !== null ? realEffectiveValue : "-")}
                                                                                                         </Badge>
                                                                                                     )}
                                                                                                 </div>
@@ -1237,7 +1357,7 @@ export default function SemesterGradesEditor({
                                                                                                     {getGradeTypeLabel(grade.type)}
                                                                                                 </Badge>
                                                                                             </TableCell>
-                                                                                            <TableCell className="text-center">
+                                                                                            <TableCell className={`text-center ${isExcused ? "line-through text-muted-foreground opacity-60" : ""}`}>
                                                                                                 {grade.coefficient}
                                                                                             </TableCell>
                                                                                             <TableCell className="text-center">
@@ -1250,10 +1370,14 @@ export default function SemesterGradesEditor({
                                                                                                         className="cursor-pointer gap-1.5"
                                                                                                     >
                                                                                                         <span className="font-semibold">
-                                                                                                            {effectiveValue !== null ? effectiveValue.toFixed(2) : "-"}
+                                                                                                            {isExcused
+                                                                                                                ? "ABSEXC"
+                                                                                                                : effectiveValue !== null
+                                                                                                                ? effectiveValue.toFixed(2)
+                                                                                                                : "-"}
                                                                                                         </span>
                                                                                                         <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                                                                                                            ∑ {grade.subGrades!.filter((s) => s.grade !== null).length}/{grade.subGrades!.length} notes
+                                                                                                            ∑ {grade.subGrades!.filter(isSubGradeFilled).length}/{grade.subGrades!.length} notes
                                                                                                         </Badge>
                                                                                                         {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                                                                                                     </Button>
@@ -1261,11 +1385,10 @@ export default function SemesterGradesEditor({
                                                                                                     <div className="inline-flex items-center justify-center gap-1.5">
                                                                                                         <Input
                                                                                                             type="text"
-                                                                                                            inputMode="decimal"
                                                                                                             data-grade-input="true"
                                                                                                             value={
                                                                                                                 rawGradeInputs[grade.id] ??
-                                                                                                                (grade.grade !== null ? String(grade.grade) : "")
+                                                                                                                formatGradeEntryInput(grade)
                                                                                                             }
                                                                                                             onChange={(e) =>
                                                                                                                 handleGradeChange(ueIndex, moduleIndex, gradeIndex, e.target.value)
@@ -1273,8 +1396,14 @@ export default function SemesterGradesEditor({
                                                                                                             onBlur={() => handleGradeBlur(grade.id)}
                                                                                                             onKeyDown={handleGradeInputKeyDown}
                                                                                                             disabled={isReadOnly}
-                                                                                                            className={`w-20 text-center ${
-                                                                                                                isSimulatedDiff ? "border-violet-500/60" : ""
+                                                                                                            className={`w-24 text-center ${
+                                                                                                                isSimulatedDiff
+                                                                                                                    ? "border-violet-500/60"
+                                                                                                                    : grade.status === "ABS"
+                                                                                                                    ? "border-red-500/50 text-red-600 dark:text-red-400 font-semibold"
+                                                                                                                    : grade.status === "ABSEXC"
+                                                                                                                    ? "border-amber-500/50 text-amber-700 dark:text-amber-300 font-semibold"
+                                                                                                                    : ""
                                                                                                             }`}
                                                                                                             placeholder="-"
                                                                                                         />
@@ -1297,7 +1426,11 @@ export default function SemesterGradesEditor({
                                                                                                 /{grade.maxGrade}
                                                                                             </TableCell>
                                                                                             <TableCell className="text-center">
-                                                                                                {normalized !== null ? (
+                                                                                                {isExcused ? (
+                                                                                                    <Badge variant="outline" className="text-xs border-amber-500/40 text-amber-700 dark:text-amber-300">
+                                                                                                        Excusé
+                                                                                                    </Badge>
+                                                                                                ) : normalized !== null ? (
                                                                                                     <span className={`font-medium ${normalized >= 10 ? "text-green-600" : "text-red-600"}`}>
                                                                                                         {normalized.toFixed(2)}
                                                                                                     </span>
