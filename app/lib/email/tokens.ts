@@ -83,12 +83,20 @@ export async function createMagicLoginToken(params: {
     redirectTo: string;
     campaignId?: ObjectId;
     ttlDays?: number;
+    /** Overrides ttlDays when set (still capped by MAGIC_LINK_TTL_DAYS). */
+    ttlHours?: number;
+    /** Admin who generated the link manually, for traceability. */
+    createdBy?: ObjectId;
 }): Promise<string> {
     const rawToken = randomBytes(32).toString("hex");
     const tokenHash = hashToken(rawToken);
     const now = new Date();
-    const ttlDays = Math.min(params.ttlDays ?? MAGIC_LINK_TTL_DAYS, MAGIC_LINK_TTL_DAYS);
-    const expiresAt = new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000);
+    const maxTtlMs = MAGIC_LINK_TTL_DAYS * 24 * 60 * 60 * 1000;
+    const requestedTtlMs =
+        params.ttlHours !== undefined
+            ? params.ttlHours * 60 * 60 * 1000
+            : (params.ttlDays ?? MAGIC_LINK_TTL_DAYS) * 24 * 60 * 60 * 1000;
+    const expiresAt = new Date(now.getTime() + Math.min(requestedTtlMs, maxTtlMs));
 
     const client = await clientPromise;
     const db = client.db();
@@ -99,6 +107,7 @@ export async function createMagicLoginToken(params: {
         email: params.email,
         redirectTo: sanitizeInternalRedirect(params.redirectTo),
         ...(params.campaignId ? { campaignId: params.campaignId } : {}),
+        ...(params.createdBy ? { createdBy: params.createdBy } : {}),
         createdAt: now,
         expiresAt,
         useCount: 0,

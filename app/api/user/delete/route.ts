@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@lib/mongodb";
 import { requireAuth } from "@lib/api/request_check";
+import { deleteUserData } from "@lib/user/deleteUserData";
 import { instrumentApiRoute, noticeError, recordCustomEvent } from "@lib/newrelic";
 
 export async function DELETE() {
@@ -22,39 +23,7 @@ export async function DELETE() {
             const userIdStr = userObjectId.toString();
 
             // Complete RGPD deletion across all user-related collections
-            await Promise.all([
-                // 1. User semesters (by ObjectId + fallback by email)
-                db.collection('userSemesters').deleteMany({
-                    $or: [
-                        { userId: userObjectId },
-                        ...(user.email ? [{ userEmail: user.email }] : []),
-                    ],
-                }),
-                // 2. Academic profile (userId is stored as ObjectId)
-                db.collection('academicProfiles').deleteMany({ userId: userObjectId }),
-                // 3. NextAuth OAuth accounts & sessions so user can re-sign up cleanly
-                db.collection('accounts').deleteMany({ userId: userObjectId }),
-                db.collection('sessions').deleteMany({ userId: userObjectId }),
-                // 4. Mobility profile
-                db.collection('mobilityProfiles').deleteMany({ userId: userObjectId }),
-                // 5. Delegate roles
-                db.collection('delegateRoles').deleteMany({ userId: userObjectId }),
-                // 6. Ranking reports (as reporter or reported)
-                db.collection('rankingReports').deleteMany({
-                    $or: [
-                        { reporterUserId: userObjectId },
-                        { reportedUserId: userObjectId },
-                    ],
-                }),
-                // 7. Pending governance requests
-                db.collection('governanceRequests').deleteMany({
-                    requesterId: userObjectId,
-                    status: "pending",
-                }),
-            ]);
-
-            // 8. Delete user account
-            await db.collection('users').deleteOne({ _id: userObjectId });
+            await deleteUserData(db, { _id: userObjectId, email: user.email });
 
             // Record custom event for account deletion tracking
             recordCustomEvent('AccountDeletion', { userId: userIdStr });

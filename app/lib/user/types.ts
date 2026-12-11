@@ -13,7 +13,7 @@ export interface User {
     verificationAttempts?: number | null;
     lastVerificationSent?: Date | null;
     image: string;
-    clientIP: string;
+    clientIP?: string; // legacy, no longer stored
     createdAt: Date;
     lastLogin?: Date;
     firstName?: string;
@@ -39,7 +39,7 @@ export interface UserDB {
     verificationAttempts?: number | null;
     lastVerificationSent?: Date | null;
     image: string;
-    clientIP: string;
+    clientIP?: string; // legacy, no longer stored
     createdAt: Date;
     lastLogin?: Date;
     firstName?: string;

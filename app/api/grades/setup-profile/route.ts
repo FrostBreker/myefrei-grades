@@ -5,6 +5,7 @@ import {addAcademicPath, createAcademicProfile, getAcademicProfile} from "@lib/g
 import {Branch, Cursus, Filiere, Groupe} from "@lib/grades/types";
 import {getCurrentAcademicYear, isAcademicYearLocked} from "@lib/grades/utils";
 import clientPromise from "@lib/mongodb";
+import {academicPathInputSchema, academicPathTemplateExists, parseJsonBody, unknownPathResponse} from "@lib/api/validation";
 import { instrumentApiRoute, noticeError, recordCustomEvent } from "@lib/newrelic";
 
 export async function POST(request: Request) {
@@ -19,17 +20,17 @@ export async function POST(request: Request) {
                 );
             }
 
-            const {cursus, filiere, groupe, branch, academicYear} = await request.json();
+            const parsed = await parseJsonBody(request, academicPathInputSchema);
+            if (parsed.errorResponse) return parsed.errorResponse;
+            const {cursus, filiere, groupe} = parsed.data;
+            const branch = parsed.data.branch || "";
+            const targetYear = parsed.data.academicYear || getCurrentAcademicYear();
+            const academicYear = targetYear;
 
-            // Validate inputs
-            if (!cursus || !filiere || !groupe) {
-                return NextResponse.json(
-                    {error: "Paramètres manquants"},
-                    {status: 400}
-                );
+            if (!(await academicPathTemplateExists({cursus, filiere, groupe, academicYear: targetYear}))) {
+                return unknownPathResponse();
             }
 
-            const targetYear = (academicYear as string) || getCurrentAcademicYear();
             if (isAcademicYearLocked(targetYear)) {
                 return NextResponse.json(
                     {error: `L'année académique ${targetYear} est clôturée et verrouillée`},
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
             // Check if profile already exists
             const existingProfile = await getAcademicProfile(user._id.toString());
             if (existingProfile && existingProfile.paths.length > 0) {
-                console.log("Profile already exists for user:", user.email, "Profile ID:", existingProfile._id);
+                console.log("Profile already exists for user:", user._id.toString(), "Profile ID:", existingProfile._id);
                 return NextResponse.json(
                     {
                         error: "Profil académique déjà existant",
@@ -62,7 +63,7 @@ export async function POST(request: Request) {
                     {status: 409}
                 );
             } else if (existingProfile && existingProfile.paths.length === 0) {
-                console.log("Profile exists without paths for user:", user.email, "Adding first path.");
+                console.log("Profile exists without paths for user:", user._id.toString(), "Adding first path.");
                 // Handle case where profile exists but has no paths
                 const profile = await addAcademicPath(
                     user._id.toString(),
@@ -82,7 +83,7 @@ export async function POST(request: Request) {
 
             }
 
-            console.log("Creating new academic profile for user:", user.email);
+            console.log("Creating new academic profile for user:", user._id.toString());
 
             // Create new academic profile with first path
             const profile = await createAcademicProfile(
@@ -145,7 +146,7 @@ export async function GET() {
             // Get academic profile using new service
             const profile = await getAcademicProfile(user._id.toString());
 
-            console.log("GET setup-profile - User:", user.email, "Has profile:", !!profile);
+            console.log("GET setup-profile - User:", user._id.toString(), "Has profile:", !!profile);
 
             if (!profile || profile?.paths.length === 0) {
                 return NextResponse.json(

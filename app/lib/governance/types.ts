@@ -174,7 +174,8 @@ export type GovernanceAuditAction =
     | "ranking_moderated"
     | "feedback_resolved"
     | "announcement_created"
-    | "announcement_deleted";
+    | "announcement_deleted"
+    | "magic_link_generated";
 
 export type TemplateFeedbackCategory =
     | "missing_eval"

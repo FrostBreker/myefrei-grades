@@ -42,3 +42,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 /newrelic_agent.log
+
+# Personal / sensitive local files (grades exports, audit notes)
+docs/*.xlsx
+docs/*.xls
+docs/*.csv

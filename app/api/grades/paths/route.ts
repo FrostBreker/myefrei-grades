@@ -11,6 +11,7 @@ import {
 import {AcademicPath, Branch, Cursus, Filiere, Groupe} from "@lib/grades/types";
 import {getCurrentAcademicYear, isAcademicYearLocked} from "@lib/grades/utils";
 import {requestAuthCheck} from "@lib/api/request_check";
+import {academicPathInputSchema, academicPathTemplateExists, parseJsonBody, unknownPathResponse} from "@lib/api/validation";
 import {instrumentApiRoute, noticeError} from "@lib/newrelic";
 
 /**
@@ -70,13 +71,17 @@ export async function POST(request: Request) {
                 return NextResponse.json({error: "Non autorisé"}, {status: 401});
             }
 
-            const {cursus, filiere, groupe, branch, academicYear, setAsActive} = await request.json();
+            const parsed = await parseJsonBody(request, academicPathInputSchema);
+            if (parsed.errorResponse) return parsed.errorResponse;
+            const {cursus, filiere, groupe, branch, academicYear, setAsActive} = parsed.data;
 
-            if (!cursus || !filiere || !groupe) {
-                return NextResponse.json(
-                    {error: "Cursus, promo/niveau et cohorte requis"},
-                    {status: 400}
-                );
+            if (!(await academicPathTemplateExists({
+                cursus,
+                filiere,
+                groupe,
+                academicYear: academicYear || getCurrentAcademicYear(),
+            }))) {
+                return unknownPathResponse();
             }
 
             const client = await clientPromise;
