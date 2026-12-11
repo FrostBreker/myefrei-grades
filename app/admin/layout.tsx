@@ -4,11 +4,12 @@ import {redirect} from "next/navigation";
 import {getServerSession} from "next-auth";
 import {authOptions} from "@api/auth/[...nextauth]/route";
 import {isAdmin} from "@lib/user/checkAdmin";
-import {Globe, Shield, ShieldAlert, ShieldCheck, Trophy, Users} from "lucide-react";
+import {Globe, Mail, Shield, ShieldAlert, ShieldCheck, Trophy, Users} from "lucide-react";
 
 const ADMIN_NAV_LINKS = [
     {href: "/admin/governance", label: "Gouvernance", icon: ShieldCheck},
     {href: "/admin/users", label: "Utilisateurs", icon: Users},
+    {href: "/admin/emails", label: "Emails", icon: Mail},
     {href: "/admin/year-templates", label: "Templates", icon: Shield},
     {href: "/admin/official-rankings", label: "Classements officiels", icon: Trophy},
     {href: "/admin/ranking-moderation", label: "Modération", icon: ShieldAlert},

@@ -129,6 +129,36 @@ export function ensureMongoIndexes(db: Db): Promise<void> {
                     { academicYear: 1 },
                     { background: true, sparse: true }
                 ),
+
+                // emailLogs & campaigns
+                db.collection("emailLogs").createIndex(
+                    { sentAt: -1 },
+                    { background: true }
+                ),
+                db.collection("emailLogs").createIndex(
+                    { userId: 1, type: 1, academicYear: 1 },
+                    { background: true }
+                ),
+                db.collection("emailCampaigns").createIndex(
+                    { status: 1, createdAt: 1 },
+                    { background: true }
+                ),
+                db.collection("emailCampaignRecipients").createIndex(
+                    { campaignId: 1, status: 1 },
+                    { background: true }
+                ),
+                db.collection("emailCampaignRecipients").createIndex(
+                    { userId: 1, campaignId: 1 },
+                    { background: true }
+                ),
+                db.collection("magicLoginTokens").createIndex(
+                    { tokenHash: 1 },
+                    { background: true, unique: true }
+                ),
+                db.collection("magicLoginTokens").createIndex(
+                    { expiresAt: 1 },
+                    { background: true, expireAfterSeconds: 0 }
+                ),
             ]);
         } catch (error) {
             // Never crash app startup if index creation encounters a transient error

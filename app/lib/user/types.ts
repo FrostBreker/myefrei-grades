@@ -24,6 +24,8 @@ export interface User {
     rankingModerationNote?: string;
     rankingModeratedAt?: Date;
     lastSeenChangelogVersion?: string;
+    emailMarketingUnsubscribed?: boolean;
+    emailUnsubscribedAt?: Date;
 }
 
 export interface UserDB {
@@ -48,4 +50,6 @@ export interface UserDB {
     rankingModerationNote?: string;
     rankingModeratedAt?: Date;
     lastSeenChangelogVersion?: string;
+    emailMarketingUnsubscribed?: boolean;
+    emailUnsubscribedAt?: Date;
 }

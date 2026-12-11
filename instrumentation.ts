@@ -28,5 +28,13 @@ export async function register() {
         } else {
             console.log('ℹ️  New Relic is disabled in development. Set ENABLE_NEW_RELIC=true to enable.')
         }
+
+        // Start automatic background email campaign processor (Docker / Node runtime)
+        try {
+            const { startEmailCampaignScheduler } = await import('@lib/email/scheduler')
+            startEmailCampaignScheduler()
+        } catch (err) {
+            console.error('⚠️  Failed to initialize email campaign scheduler:', err)
+        }
     }
 }

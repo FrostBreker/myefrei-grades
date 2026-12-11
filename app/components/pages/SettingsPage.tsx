@@ -51,6 +51,9 @@ export default function SettingsPage({ user }: SettingsPageProps) {
     const [nameInStats, setNameInStats] = useState(user.nameInStats || false);
     const [savingNameInStats, setSavingNameInStats] = useState(false);
 
+    const [emailSubscribed, setEmailSubscribed] = useState(!user.emailMarketingUnsubscribed);
+    const [savingEmailPref, setSavingEmailPref] = useState(false);
+
     useEffect(() => {
         setMounted(true);
     }, []);
@@ -84,6 +87,35 @@ export default function SettingsPage({ user }: SettingsPageProps) {
             toast.error("Erreur lors de la sauvegarde du profil");
         } finally {
             setSavingNameInStats(false);
+        }
+    };
+
+    const handleEmailPreferenceChange = async (value: boolean) => {
+        const previousValue = emailSubscribed;
+        setEmailSubscribed(value);
+        setSavingEmailPref(true);
+        try {
+            const response = await fetch("/api/user/email-preferences", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ subscribed: value }),
+            });
+            const data = await response.json();
+            if (response.ok && data.success) {
+                toast.success(
+                    value
+                        ? "Tu es réabonné aux emails de rappel"
+                        : "Tu es désabonné des emails de rappel"
+                );
+            } else {
+                setEmailSubscribed(previousValue);
+                toast.error(data.error || "Erreur lors de la mise à jour");
+            }
+        } catch {
+            setEmailSubscribed(previousValue);
+            toast.error("Erreur lors de la mise à jour");
+        } finally {
+            setSavingEmailPref(false);
         }
     };
 
@@ -210,6 +242,22 @@ export default function SettingsPage({ user }: SettingsPageProps) {
                                     checked={nameInStats}
                                     disabled={savingNameInStats}
                                     onCheckedChange={handlerChangeNameInStats}
+                                />
+                            </div>
+                        </div>
+                        <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50 gap-4">
+                            <div>
+                                <p className="font-medium">Emails de rappel &amp; rentrée</p>
+                                <p className="text-sm text-muted-foreground">
+                                    Recevoir les rappels de changement d&apos;année et de saisie des notes par email
+                                </p>
+                            </div>
+                            <div className="flex items-center space-x-3 shrink-0">
+                                <Switch
+                                    className="cursor-pointer"
+                                    checked={emailSubscribed}
+                                    disabled={savingEmailPref}
+                                    onCheckedChange={handleEmailPreferenceChange}
                                 />
                             </div>
                         </div>

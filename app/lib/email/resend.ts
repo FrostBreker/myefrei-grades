@@ -138,3 +138,53 @@ export function generateVerificationCode(): number {
     // Generate a cryptographically secure 6-digit code
     return randomInt(100000, 1000000);
 }
+
+export interface SendMarketingEmailParams {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+    unsubscribeUrl: string;
+}
+
+export async function sendMarketingEmail({
+    to,
+    subject,
+    html,
+    text,
+    unsubscribeUrl,
+}: SendMarketingEmailParams): Promise<{ id?: string }> {
+    const { data, error } = await resend.emails.send({
+        from: 'MyEFREI Grades <hello@genivo.fr>',
+        to,
+        subject,
+        replyTo: 'donatien.faraut@efrei.net',
+        headers: {
+            'List-Unsubscribe': `<${unsubscribeUrl}>`,
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+        html,
+        text,
+    });
+
+    if (error) {
+        console.error('Error sending campaign email:', error);
+
+        const errorMessage = error.message?.toLowerCase() || '';
+        const isRateLimit =
+            errorMessage.includes('rate limit') ||
+            errorMessage.includes('too many requests') ||
+            errorMessage.includes('daily sending limit') ||
+            errorMessage.includes('quota exceeded') ||
+            (error as { statusCode?: number }).statusCode === 429;
+
+        if (isRateLimit) {
+            setEmailServiceRateLimited(24);
+            throw new EmailRateLimitError('Limite d\'envoi d\'emails Resend atteinte.');
+        }
+
+        throw new Error(error.message || 'Failed to send email');
+    }
+
+    return { id: data?.id };
+}
