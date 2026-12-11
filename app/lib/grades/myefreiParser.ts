@@ -1,5 +1,5 @@
-import type { GradeEntry, GradeType, Module, UE } from "./types";
-import { normalizeUEsWithSubGrades, resolveGradeEntryValue } from "./utils";
+import type { GradeEntry, GradeStatus, GradeType, Module, UE } from "./types";
+import { isGradeEntryFilled, normalizeUEsWithSubGrades, parseGradeStatus, resolveGradeEntryValue } from "./utils";
 
 export interface ParsedMyEfreiEvaluation {
     type: GradeType;
@@ -7,6 +7,7 @@ export interface ParsedMyEfreiEvaluation {
     label: string;
     weight: number | null;
     grade: number | null;
+    status?: GradeStatus;
     rawGrade: string;
 }
 
@@ -30,7 +31,9 @@ export interface MatchedGradeImport {
     gradeType: GradeType;
     maxGrade: number;
     currentGrade: number | null;
-    importedGrade: number;
+    currentStatus?: GradeStatus;
+    importedGrade: number | null;
+    importedStatus?: GradeStatus;
     hasSubGrades: boolean;
     changeType: "new" | "updated" | "unchanged";
 }
@@ -51,7 +54,8 @@ export interface MyEfreiImportPreview {
         moduleCode: string;
         type: string;
         label: string;
-        grade: number;
+        grade: number | null;
+        status?: GradeStatus;
     }[];
 }
 
@@ -74,7 +78,6 @@ const EMPTY_GRADE_TOKENS = new Set([
     "…",
     "-",
     "--",
-    "abs",
     "abi",
     "abj",
     "def",
@@ -134,9 +137,18 @@ function parseNumericToken(token: string): number | null {
     return Number.isNaN(num) ? null : num;
 }
 
+function parseGradeToken(token: string): { grade: number | null; status?: GradeStatus } {
+    const status = parseGradeStatus(token);
+    if (status) {
+        return { grade: null, status };
+    }
+    return { grade: parseNumericToken(token) };
+}
+
 function isLikelyGradeOrEmptyToken(token: string): boolean {
     const trimmed = token.trim();
     if (!trimmed) return false;
+    if (parseGradeStatus(trimmed) !== undefined) return true;
     if (EMPTY_GRADE_TOKENS.has(trimmed.toLowerCase())) return true;
     return parseNumericToken(trimmed) !== null;
 }
@@ -189,6 +201,7 @@ export function parseMyEfreiPaste(rawText: string): ParsedMyEfreiModule[] {
             // Only treat as evaluation if it's a known type OR followed by a numeric weight
             let weight: number | null = null;
             let grade: number | null = null;
+            let status: GradeStatus | undefined = undefined;
             let rawGrade = "";
 
             // Case A: Tab/whitespace-separated values on the same line: "CE (Contrôle écrit)  30  10.5"
@@ -197,12 +210,16 @@ export function parseMyEfreiPaste(rawText: string): ParsedMyEfreiModule[] {
                 if (restTokens.length >= 2) {
                     weight = parseNumericToken(restTokens[0]);
                     rawGrade = restTokens[1];
-                    grade = parseNumericToken(rawGrade);
+                    const parsedVal = parseGradeToken(rawGrade);
+                    grade = parsedVal.grade;
+                    status = parsedVal.status;
                 } else if (restTokens.length === 1) {
                     weight = parseNumericToken(restTokens[0]);
                     if (i + 1 < lines.length && isLikelyGradeOrEmptyToken(lines[i + 1])) {
                         rawGrade = lines[i + 1];
-                        grade = parseNumericToken(rawGrade);
+                        const parsedVal = parseGradeToken(rawGrade);
+                        grade = parsedVal.grade;
+                        status = parsedVal.status;
                         i++;
                     }
                 }
@@ -212,6 +229,7 @@ export function parseMyEfreiPaste(rawText: string): ParsedMyEfreiModule[] {
                     label,
                     weight,
                     grade,
+                    ...(status ? { status } : {}),
                     rawGrade,
                 });
                 i++;
@@ -221,7 +239,7 @@ export function parseMyEfreiPaste(rawText: string): ParsedMyEfreiModule[] {
             // Case B: Standard MyEFREI multi-line format:
             // Line i:   "CE (Contrôle écrit)"
             // Line i+1: "30" (weight/coef)
-            // Line i+2: "10.83" or "..." (grade)
+            // Line i+2: "10.83" or "..." or "ABS" or "ABSEXC" (grade)
             const nextLine = lines[i + 1];
             const nextNextLine = lines[i + 2];
 
@@ -239,7 +257,9 @@ export function parseMyEfreiPaste(rawText: string): ParsedMyEfreiModule[] {
                     isLikelyGradeOrEmptyToken(nextNextLine)
                 ) {
                     rawGrade = nextNextLine;
-                    grade = parseNumericToken(nextNextLine);
+                    const parsedVal = parseGradeToken(nextNextLine);
+                    grade = parsedVal.grade;
+                    status = parsedVal.status;
                     i += 3;
                 } else {
                     i += 2;
@@ -251,6 +271,7 @@ export function parseMyEfreiPaste(rawText: string): ParsedMyEfreiModule[] {
                     label,
                     weight,
                     grade,
+                    ...(status ? { status } : {}),
                     rawGrade,
                 });
                 continue;
@@ -383,7 +404,9 @@ export function buildMyEfreiImportPreview(
         const loc = findMatchingModule(parsedMod, moduleLocations);
 
         if (!loc) {
-            const gradesWithValueCount = parsedMod.evaluations.filter((e) => e.grade !== null).length;
+            const gradesWithValueCount = parsedMod.evaluations.filter(
+                (e) => e.grade !== null || e.status !== undefined
+            ).length;
             unmatchedModules.push({
                 rawCode: parsedMod.rawCode,
                 shortCode: parsedMod.shortCode,
@@ -395,7 +418,7 @@ export function buildMyEfreiImportPreview(
         const usedGradeIndices = new Set<number>();
 
         for (const evalItem of parsedMod.evaluations) {
-            if (evalItem.grade === null) {
+            if (evalItem.grade === null && !evalItem.status) {
                 skippedEmptyCount++;
                 continue;
             }
@@ -407,12 +430,17 @@ export function buildMyEfreiImportPreview(
                     type: evalItem.rawType,
                     label: evalItem.label,
                     grade: evalItem.grade,
+                    ...(evalItem.status ? { status: evalItem.status } : {}),
                 });
                 continue;
             }
 
             const targetGrade = loc.module.grades[gradeIndex];
-            if (evalItem.grade < 0 || evalItem.grade > targetGrade.maxGrade) {
+            if (
+                !evalItem.status &&
+                evalItem.grade !== null &&
+                (evalItem.grade < 0 || evalItem.grade > targetGrade.maxGrade)
+            ) {
                 unmatchedEvaluations.push({
                     moduleCode: parsedMod.shortCode,
                     type: evalItem.rawType,
@@ -425,13 +453,29 @@ export function buildMyEfreiImportPreview(
             usedGradeIndices.add(gradeIndex);
 
             const currentGrade = resolveGradeEntryValue(targetGrade);
+            const currentStatus = targetGrade.status;
+            const currentFilled = isGradeEntryFilled(targetGrade);
             const hasSubGrades = Boolean(targetGrade.subGrades && targetGrade.subGrades.length > 0);
-            const roundedImported = Math.round(evalItem.grade * 100) / 100;
+            const roundedImported =
+                evalItem.status || evalItem.grade === null
+                    ? null
+                    : Math.round(evalItem.grade * 100) / 100;
 
             let changeType: MatchedGradeImport["changeType"] = "new";
-            if (currentGrade !== null) {
-                changeType =
-                    Math.abs(currentGrade - roundedImported) < 0.005 ? "unchanged" : "updated";
+            if (currentFilled) {
+                if (evalItem.status) {
+                    changeType =
+                        !hasSubGrades && currentStatus === evalItem.status
+                            ? "unchanged"
+                            : "updated";
+                } else if (roundedImported !== null) {
+                    changeType =
+                        !currentStatus &&
+                        currentGrade !== null &&
+                        Math.abs(currentGrade - roundedImported) < 0.005
+                            ? "unchanged"
+                            : "updated";
+                }
             }
 
             matches.push({
@@ -448,7 +492,9 @@ export function buildMyEfreiImportPreview(
                 gradeType: targetGrade.type,
                 maxGrade: targetGrade.maxGrade,
                 currentGrade,
+                ...(currentStatus ? { currentStatus } : {}),
                 importedGrade: roundedImported,
+                ...(evalItem.status ? { importedStatus: evalItem.status } : {}),
                 hasSubGrades,
                 changeType,
             });
@@ -477,7 +523,13 @@ export function applyImportedGrades(
     for (const item of selectedMatches) {
         const target = draft[item.ueIndex]?.modules[item.moduleIndex]?.grades[item.gradeIndex];
         if (!target) continue;
-        target.grade = item.importedGrade;
+        if (item.importedStatus) {
+            target.grade = null;
+            target.status = item.importedStatus;
+        } else {
+            target.grade = item.importedGrade;
+            delete target.status;
+        }
         // If user explicitly chose to overwrite a grade that had subGrades, collapse to single grade
         if (target.subGrades && target.subGrades.length > 0) {
             delete target.subGrades;

@@ -1,7 +1,7 @@
 import { ObjectId } from "mongodb";
 import clientPromise from "@lib/mongodb";
 import { UserSemesterDB } from "@lib/grades/types";
-import { calculateModuleAverage, resolveGradeEntryValue } from "@lib/grades/utils";
+import { calculateModuleAverage, isGradeEntryFilled, resolveGradeEntryValue } from "@lib/grades/utils";
 import { UserRankingStatus } from "@lib/user/types";
 import {
     CohortReliabilitySummary,
@@ -68,6 +68,7 @@ function extractSemesterGrades(sem: UserSemesterDB) {
         gradeId: string;
         gradeName: string;
         value: number | null;
+        isFilled: boolean;
         maxGrade: number;
     }[] = [];
 
@@ -78,6 +79,7 @@ function extractSemesterGrades(sem: UserSemesterDB) {
         for (const mod of ue.modules || []) {
             for (const g of mod.grades || []) {
                 const value = resolveGradeEntryValue(g);
+                const isFilled = isGradeEntryFilled(g);
                 entries.push({
                     key: buildGradeKey(ue.code, mod.code, g.id, g.name),
                     ueCode: ue.code,
@@ -87,6 +89,7 @@ function extractSemesterGrades(sem: UserSemesterDB) {
                     gradeId: g.id,
                     gradeName: g.name,
                     value,
+                    isFilled,
                     maxGrade: g.maxGrade || 20,
                 });
             }
@@ -190,7 +193,7 @@ export function evaluateCohortReliability(
                     };
                     gradeStats.set(entry.key, meta);
                 }
-                if (entry.value !== null) {
+                if (entry.isFilled) {
                     meta.filledCount++;
                 }
             }
@@ -257,7 +260,8 @@ export function evaluateCohortReliability(
             const adminStatus = moderationMap.get(uid) ?? "normal";
             const entries = extractedByUser.get(uid) ?? [];
 
-            const filledEntries = entries.filter((e) => e.value !== null);
+            const filledEntries = entries.filter((e) => e.isFilled);
+            const numericEntries = entries.filter((e) => e.value !== null);
             const filledKeys = new Set(filledEntries.map((e) => e.key));
 
             let filledActiveGrades = 0;
@@ -288,7 +292,7 @@ export function evaluateCohortReliability(
             const anomalyReasons: string[] = [];
 
             // Rule 1: Out-of-range grades
-            const hasImpossibleGrade = filledEntries.some(
+            const hasImpossibleGrade = numericEntries.some(
                 (e) => e.value !== null && (e.value < 0 || e.value > e.maxGrade)
             );
             if (hasImpossibleGrade) {
@@ -298,27 +302,27 @@ export function evaluateCohortReliability(
 
             // Rule 2: Near-perfect overall average across multiple evaluations
             if (
-                filledEntries.length >= 4 &&
+                numericEntries.length >= 4 &&
                 sem.average !== null &&
                 sem.average !== undefined &&
                 sem.average >= 19.8
             ) {
                 anomalyScore += 60;
                 anomalyReasons.push(
-                    `Moyenne anormalement parfaite (${sem.average.toFixed(2)}/20 sur ${filledEntries.length} notes)`
+                    `Moyenne anormalement parfaite (${sem.average.toFixed(2)}/20 sur ${numericEntries.length} notes)`
                 );
             }
 
             // Rule 3: High ratio of exact 20/20 grades
-            if (filledEntries.length >= 6) {
-                const perfectCount = filledEntries.filter(
+            if (numericEntries.length >= 6) {
+                const perfectCount = numericEntries.filter(
                     (e) => e.value !== null && e.maxGrade > 0 && e.value / e.maxGrade >= 0.999
                 ).length;
-                const perfectRatio = perfectCount / filledEntries.length;
+                const perfectRatio = perfectCount / numericEntries.length;
                 if (perfectRatio >= 0.75) {
                     anomalyScore += 45;
                     anomalyReasons.push(
-                        `${perfectCount}/${filledEntries.length} notes exactement à 20/20`
+                        `${perfectCount}/${numericEntries.length} notes exactement à 20/20`
                     );
                 }
             }

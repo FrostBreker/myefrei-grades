@@ -304,7 +304,7 @@ export default function ImportMyEfreiDialog({
                                         <ul className="space-y-0.5 max-h-28 overflow-y-auto text-amber-800/90 dark:text-amber-200/90 font-mono text-[11px]">
                                             {preview.unmatchedEvaluations.map((ev, idx) => (
                                                 <li key={`${ev.moduleCode}-${ev.type}-${idx}`}>
-                                                    • {ev.moduleCode} — {ev.type} ({ev.label}) : {ev.grade.toFixed(2)}
+                                                    • {ev.moduleCode} — {ev.type} ({ev.label}) : {ev.status ?? (ev.grade !== null ? ev.grade.toFixed(2) : "-")}
                                                 </li>
                                             ))}
                                         </ul>
@@ -404,7 +404,9 @@ export default function ImportMyEfreiDialog({
 
                                                         <div className="flex items-center gap-1.5 shrink-0 text-xs font-mono">
                                                             <span className="text-muted-foreground">
-                                                                {item.currentGrade !== null
+                                                                {item.currentStatus
+                                                                    ? item.currentStatus
+                                                                    : item.currentGrade !== null
                                                                     ? item.currentGrade.toFixed(2)
                                                                     : "-"}
                                                             </span>
@@ -419,7 +421,11 @@ export default function ImportMyEfreiDialog({
                                                                         : "text-muted-foreground"
                                                                 }
                                                             >
-                                                                {item.importedGrade.toFixed(2)}/{item.maxGrade}
+                                                                {item.importedStatus
+                                                                    ? item.importedStatus
+                                                                    : item.importedGrade !== null
+                                                                    ? `${item.importedGrade.toFixed(2)}/${item.maxGrade}`
+                                                                    : "-"}
                                                             </Badge>
                                                         </div>
                                                     </label>

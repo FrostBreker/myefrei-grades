@@ -23,6 +23,7 @@ export interface User {
     rankingStatus?: UserRankingStatus;
     rankingModerationNote?: string;
     rankingModeratedAt?: Date;
+    lastSeenChangelogVersion?: string;
 }
 
 export interface UserDB {
@@ -46,4 +47,5 @@ export interface UserDB {
     rankingStatus?: UserRankingStatus;
     rankingModerationNote?: string;
     rankingModeratedAt?: Date;
+    lastSeenChangelogVersion?: string;
 }

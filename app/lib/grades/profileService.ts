@@ -395,8 +395,9 @@ export interface ReplaceAcademicPathResult {
 }
 
 function hasEnteredGrade(g: GradeEntry): boolean {
+    if (g.status === "ABS" || g.status === "ABSEXC") return true;
     if (g.grade !== null && !Number.isNaN(g.grade)) return true;
-    if (g.subGrades && g.subGrades.some(sg => sg.grade !== null && !Number.isNaN(sg.grade))) {
+    if (g.subGrades && g.subGrades.some(sg => sg.status === "ABS" || sg.status === "ABSEXC" || (sg.grade !== null && !Number.isNaN(sg.grade)))) {
         return true;
     }
     return false;
@@ -532,6 +533,7 @@ export async function replaceAcademicPath(
                                 return {
                                     ...grade,
                                     grade: matchedOld.grade,
+                                    ...(matchedOld.status ? { status: matchedOld.status } : {}),
                                     ...(matchedOld.subGrades && matchedOld.subGrades.length > 0
                                         ? {
                                             subGrades: matchedOld.subGrades.map(sg => ({...sg}))

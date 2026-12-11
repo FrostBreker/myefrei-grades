@@ -7,16 +7,9 @@ import {Button} from "@/components/ui/button";
 import {ExternalLink, Tag, History, RefreshCw} from "lucide-react";
 import {Badge} from "@/components/ui/badge";
 import ReactMarkdown from "react-markdown";
+import type { GitHubRelease } from "@lib/changelogs/githubReleases";
 
-export interface GitHubRelease {
-    id: number;
-    tag_name: string;
-    name: string;
-    body: string;
-    published_at: string;
-    html_url: string;
-    prerelease: boolean;
-}
+export type { GitHubRelease };
 
 interface ChangelogsPageProps {
     initialReleases: GitHubRelease[];

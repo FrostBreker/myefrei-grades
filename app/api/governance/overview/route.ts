@@ -8,7 +8,7 @@ import {
 } from "@lib/governance/permissions";
 import { DelegateRoleDB, PromoScope } from "@lib/governance/types";
 import { AcademicYearTemplateDB, Cursus, UserSemesterDB } from "@lib/grades/types";
-import { resolveGradeEntryValue } from "@lib/grades/utils";
+import { isGradeEntryFilled } from "@lib/grades/utils";
 import { ACTIVE_GRADE_MIN_RATIO, evaluateCohortReliability, getUserModerationMap } from "@lib/stats/reliability";
 import { instrumentApiRoute, noticeError } from "@lib/newrelic";
 
@@ -205,7 +205,7 @@ export async function GET(request: NextRequest) {
                                 totalCount: 0,
                             };
                             entry.totalCount += 1;
-                            if (resolveGradeEntryValue(g) !== null) {
+                            if (isGradeEntryFilled(g)) {
                                 entry.filledCount += 1;
                             }
                             evalMap.set(key, entry);

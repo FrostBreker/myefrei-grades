@@ -2,6 +2,8 @@ import { GradeEntry, UE } from "./types";
 import {
     calculateSemesterAverage,
     calculateUEAverage,
+    isGradeEntryFilled,
+    isSubGradeFilled,
     normalizeUEsWithSubGrades,
     resolveGradeEntryValue,
 } from "./utils";
@@ -60,7 +62,7 @@ function isCountedUE(ue: UE): boolean {
 
 function isGradeMissing(grade: GradeEntry): boolean {
     if (grade.maxGrade <= 0 || grade.coefficient <= 0) return false;
-    return resolveGradeEntryValue(grade) === null;
+    return !isGradeEntryFilled(grade);
 }
 
 /**
@@ -97,12 +99,13 @@ export function fillMissingGrades(ues: UE[], gradeOn20: number): UE[] {
                 const scaled = Math.round(((clamped / 20) * g.maxGrade) * 100) / 100;
                 if (g.subGrades && g.subGrades.length > 0) {
                     for (const sg of g.subGrades) {
-                        if (sg.grade === null && sg.maxGrade > 0 && sg.coefficient > 0) {
+                        if (!isSubGradeFilled(sg) && sg.maxGrade > 0 && sg.coefficient > 0) {
                             sg.grade = Math.round(((clamped / 20) * sg.maxGrade) * 100) / 100;
                         }
                     }
                 } else {
                     g.grade = scaled;
+                    delete g.status;
                 }
             }
         }
@@ -392,7 +395,10 @@ export function countSimulatedDiffs(realUes: UE[], simulatedUes: UE[]): number {
                 const rGrade = rMod.grades[g];
                 const sGrade = sMod.grades[g];
                 if (!rGrade || !sGrade) continue;
-                if (resolveGradeEntryValue(rGrade) !== resolveGradeEntryValue(sGrade)) {
+                if (
+                    resolveGradeEntryValue(rGrade) !== resolveGradeEntryValue(sGrade) ||
+                    (rGrade.status ?? null) !== (sGrade.status ?? null)
+                ) {
                     diffs++;
                 }
             }
